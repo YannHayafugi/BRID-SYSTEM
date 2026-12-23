@@ -15,7 +15,8 @@
  * propósito: o que esta tela mostra tem de ser o que a importação vai fazer.
  */
 import * as XLSX from "xlsx";
-import { compilarMapa, valoresDistintos, type CampoValor, type Mapa } from "@/lib/sada/depara";
+import { compilarMapa, valoresDistintos, type CampoValor, type Mapa, type PreviaDeAba,
+} from "@/lib/sada/depara";
 import { linhaVazia, type TipoSada } from "@/lib/sada/import";
 import {
   ateUltimaLinha, celulas, conferidorUtf8, decodificador, decodificarTexto,
@@ -62,11 +63,16 @@ export type ParaPlanilhaWorker =
       mapa: Mapa;
       cabecalho: string[];
       campo: CampoValor;
+      /** As abas que a importação vai ler. `null` = todas. */
+      abas: string[] | null;
     };
 
 export type DoPlanilhaWorker =
   | {
       tipo: "preview"; nomesAbas: string[]; abaLida: string; cabecalho: string[]; amostra: unknown[][];
+      /** Cabeçalho e amostra de CADA aba com dados: a tela escolhe qual serve
+       *  de referência. Vazio em arquivo de texto. */
+      previas: PreviaDeAba[];
       /** Arquivo de texto (CSV/TXT): não tem abas, e o ano vem de uma coluna. */
       texto: boolean;
     }
@@ -83,7 +89,7 @@ function preview(arquivo: ArrayBuffer): DoPlanilhaWorker {
     // evita ler uma linha pela metade e errar a codificação.
     const { cabecalho, amostra } = previaDeTexto(decodificarTexto(ateUltimaLinha(bytes)));
     if (cabecalho.length === 0) throw new Error("O arquivo está vazio.");
-    return { tipo: "preview", nomesAbas: [], abaLida: "", cabecalho, amostra, texto: true };
+    return { tipo: "preview", nomesAbas: [], abaLida: "", cabecalho, amostra, previas: [], texto: true };
   }
   const wb = XLSX.read(arquivo, { ...LEITURA, sheetRows: LINHAS_PREVIEW });
   const abas = wb.SheetNames.map((nome) => {
@@ -93,13 +99,18 @@ function preview(arquivo: ArrayBuffer): DoPlanilhaWorker {
 
   if (abas.length === 0) throw new Error("A planilha não tem nenhuma aba com dados.");
 
-  const primeira = abas[0];
+  const previas = abas.map((a) => ({
+    nome: a.nome,
+    cabecalho: (a.linhas[0] ?? []).map((c) => String(c ?? "").trim()),
+    amostra: a.linhas.slice(1, 6),
+  }));
   return {
     tipo: "preview",
     nomesAbas: abas.map((a) => a.nome),
-    abaLida: primeira.nome,
-    cabecalho: (primeira.linhas[0] ?? []).map((c) => String(c ?? "").trim()),
-    amostra: primeira.linhas.slice(1, 6),
+    abaLida: previas[0].nome,
+    cabecalho: previas[0].cabecalho,
+    amostra: previas[0].amostra,
+    previas,
     texto: false,
   };
 }
@@ -109,7 +120,11 @@ function valores(msg: Extract<ParaPlanilhaWorker, { acao: "valores" }>): DoPlani
   const comp = compilarMapa(msg.tipo, msg.mapa, msg.cabecalho);
 
   const registros: Record<string, unknown>[] = [];
+  // Só as abas que a importação vai ler. As outras têm outro desenho, e lidas
+  // com o mapa desta devolveriam como "tributo" o que estiver naquela posição.
+  const entram = msg.abas ? new Set(msg.abas) : null;
   for (const nome of wb.SheetNames) {
+    if (entram && !entram.has(nome)) { delete wb.Sheets[nome]; continue; }
     const m = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[nome], { header: 1, raw: false }) as unknown[][];
     for (const l of m.slice(1)) {
       if (!linhaVazia(l)) registros.push(comp.aplicar(l));

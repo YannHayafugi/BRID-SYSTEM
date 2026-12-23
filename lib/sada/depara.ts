@@ -356,7 +356,7 @@ const VALORES_RECEBIMENTO: CampoDestino[] = [
     rotulo: "Total do DAM",
     tipo: "num",
     obrigatorio: true,
-    sinonimos: ["totaldam", "total", "vltotal", "valortotal", "vlpago", "totalpago"],
+    sinonimos: ["totaldam", "total", "vltotal", "valortotal", "vlpago", "totalpago", "vlrrecebido", "valorrecebido", "vlrecebido", "sumvlrrecebido"],
   },
   { campo: "mes_arrec", rotulo: "Mês da arrecadação", tipo: "int", sinonimos: ["mesarrec", "mesarrecadacao", "mespagto", "mespagamento"] },
   { campo: "ano_arrec", rotulo: "Ano da arrecadação", tipo: "int", sinonimos: ["anoarrec", "anoarrecadacao", "anopagto", "anopagamento", "exercicioarrec"] },
@@ -371,7 +371,9 @@ export const CAMPO_ANO: CampoDestino = {
   rotulo: "Ano / exercício da linha",
   tipo: "int",
   obrigatorio: true,
-  sinonimos: ["ano", "exercicio", "anoexercicio", "competencia", "anoreferencia", "anocompetencia"],
+  // "anoinscricao" e "safra": nos arquivos de dívida ativa o ano da linha é a
+  // safra de inscrição, e é assim que os entes costumam chamar a coluna.
+  sinonimos: ["ano", "exercicio", "anoexercicio", "competencia", "anoreferencia", "anocompetencia", "anoinscricao", "safra"],
 };
 
 export const CAMPOS_DESTINO: Record<TipoSada, CampoDestino[]> = {
@@ -869,6 +871,37 @@ function similaridade(a: string, b: string): number {
 }
 
 const LIMIAR = 0.72;
+
+/** Cabeçalho e primeiras linhas de uma aba da planilha de referência. */
+export interface PreviaDeAba {
+  nome: string;
+  cabecalho: string[];
+  amostra: unknown[][];
+}
+
+/**
+ * Qual aba serve de referência para montar o mapa: a que tem mais colunas
+ * reconhecidas para aquele tipo de arquivo.
+ *
+ * A primeira aba do arquivo não serve de regra. Planilha de prefeitura
+ * costuma abrir com resumos e tabelas dinâmicas e deixar os dados nas
+ * últimas abas; lendo a primeira, nenhuma coluna era reconhecida e a tela
+ * mandava ajustar tudo à mão. No empate fica a primeira, que é o formato
+ * histórico (uma aba por ano, todas iguais).
+ */
+export function escolherAbaDeReferencia(tipo: TipoSada, abasModo: AbasModo, previas: PreviaDeAba[]): number {
+  let melhor = 0, pontos = -1;
+  previas.forEach((p, i) => {
+    // Conta nos dois modos: a coluna do ano só existe como campo em
+    // `ano_na_coluna`, e uma aba não pode perder por estar no outro modo.
+    const n = Math.max(
+      Object.keys(sugerirMapa(tipo, p.cabecalho, abasModo, p.amostra)).length,
+      Object.keys(sugerirMapa(tipo, p.cabecalho, "ano_na_coluna", p.amostra)).length,
+    );
+    if (n > pontos) { melhor = i; pontos = n; }
+  });
+  return melhor;
+}
 
 /**
  * Sugere um mapa a partir do cabeçalho da planilha. Casa por sinônimo exato

@@ -20,6 +20,7 @@ import { PainelEnte, usePainel, VisaoGeral } from "./PainelEnte";
 import {
   AbaEscolhida, AbasModo, camposDoTipo, CampoValor, chaveValor, compilarMapa,
   AcaoCascata, aplicarNaCascata, degraus, ehCascata, ehConstante, Mapa, podeDispensar,
+  escolherAbaDeReferencia, PreviaDeAba,
   RegraMapa, RegraSimples, SITUACOES, sugerirMapa, Transform, validarMapa,
 } from "@/lib/sada/depara";
 // Só os tipos: o `xlsx` fica no bundle do worker, não no desta tela.
@@ -31,6 +32,9 @@ interface Planilha {
   abaLida: string;
   cabecalho: string[];
   amostra: unknown[][];
+  /** Cabeçalho e amostra de cada aba com dados, para trocar a de referência
+   *  sem reler o arquivo. Vazio em CSV/TXT. */
+  previas: PreviaDeAba[];
   /** CSV/TXT: sem abas, com o ano numa coluna. */
   texto: boolean;
   /** O arquivo em si. A aba de Valores relê dele quando precisa — guardar as
@@ -296,6 +300,40 @@ export default function DeParaPage() {
   // -------------------------------------------------------------------
   // Leitura da planilha de referência
   // -------------------------------------------------------------------
+  function sugerirEAvisar(cabecalho: string[], amostra: unknown[][], modo: AbasModo, aba: string, abasNoArquivo: number) {
+    const sug = sugerirMapa(tipo, cabecalho, modo, amostra);
+    setMapa(sug);
+    const naoCasou = camposDoTipo(tipo, modo, camposOpcionais).filter((c) => !sug[c.campo]).map((c) => c.rotulo);
+    const deOnde = abasNoArquivo > 1 ? ` Li o cabeçalho da aba "${aba}"; se não for essa, troque a aba de referência.` : "";
+    setAviso(
+      (naoCasou.length === 0
+        ? "Todas as colunas foram reconhecidas. Confira antes de salvar."
+        : `Não reconheci: ${naoCasou.join(", ")}. Ajuste manualmente abaixo.`) + deOnde,
+    );
+  }
+
+  /** Troca a aba que serve de referência, sem reler o arquivo. */
+  function trocarAbaDeReferencia(nome: string) {
+    if (!planilha) return;
+    const p = planilha.previas.find((x) => x.nome === nome);
+    if (!p) return;
+    setPlanilha({ ...planilha, abaLida: p.nome, cabecalho: p.cabecalho, amostra: p.amostra });
+    setOk("");
+    if (ehPadrao) sugerirEAvisar(p.cabecalho, p.amostra, abasModo, p.nome, planilha.previas.length);
+  }
+
+  /**
+   * As abas que a importação vai ler, pela mesma regra dela: no modo do ano
+   * no nome, só as que são um ano; nos outros, as marcadas (nenhuma marcada
+   * no modo do ano na coluna = todas).
+   */
+  function abasQueEntram(): string[] | null {
+    if (!planilha || planilha.texto) return null;
+    if (abasModo === "ano_no_nome") return planilha.nomesAbas.filter((n) => Number.isFinite(parseInt(n, 10)));
+    if (abasModo === "abas_escolhidas") return abasEscolhidas.map((a) => a.nome);
+    return abasEscolhidas.length > 0 ? abasEscolhidas.map((a) => a.nome) : null;
+  }
+
   async function lerArquivo(f: File) {
     setErro(""); setOk("");
     setCarregando(true);
@@ -311,33 +349,42 @@ export default function DeParaPage() {
       const resp = await pedirAoWorker({ acao: "preview", arquivo: bytes });
       if (resp.tipo !== "preview") throw new Error("Resposta inesperada do leitor.");
 
-      const { nomesAbas, abaLida, cabecalho, amostra, texto } = resp;
-      setPlanilha({ nomesAbas, abaLida, cabecalho, amostra, texto, arquivo: f });
+      const { nomesAbas, texto, previas } = resp;
+      // A aba de referência é a que mais casa com os campos deste tipo de
+      // arquivo, e não a primeira: planilha de ente costuma abrir com resumos.
+      const ref = texto ? null : previas[escolherAbaDeReferencia(tipo, abasModo, previas)];
+      const abaLida = ref?.nome ?? resp.abaLida;
+      const cabecalho = ref?.cabecalho ?? resp.cabecalho;
+      const amostra = ref?.amostra ?? resp.amostra;
+      setPlanilha({ nomesAbas, abaLida, cabecalho, amostra, previas, texto, arquivo: f });
+
+      // Texto não tem aba: o ano só pode vir de uma coluna.
+      let modo: AbasModo = texto ? "ano_na_coluna" : abasModo;
+      if (texto && ehPadrao) { setAbasModo(modo); setAbasEscolhidas([]); }
+
+      // Abas cujo nome não é um ano (os nomes exatos: "14-21" não é o ano 14).
+      const ehAno = (n: string) => /^\s*(19|20)\d{2}\s*$/.test(n);
+      if (!texto && !nomesAbas.every(ehAno) && abasModo === "ano_no_nome") {
+        if (sugerirMapa(tipo, cabecalho, "ano_na_coluna", amostra).ano) {
+          // O arquivo traz o ano numa coluna: é dela que ele sai. Entram as
+          // abas com o mesmo cabeçalho da de referência — as outras são
+          // resumos ou outro tipo de arquivo. Todas iguais: não marca
+          // nenhuma, que neste modo quer dizer "todas".
+          modo = "ano_na_coluna";
+          const iguais = previas.filter((p) => p.cabecalho.join("\u0001") === cabecalho.join("\u0001")).map((p) => p.nome);
+          setAbasEscolhidas(iguais.length === previas.length ? [] : iguais.map((nome) => ({ nome, ano: 0 })));
+        } else {
+          modo = "abas_escolhidas";
+          setAbasEscolhidas(nomesAbas.map((n) => ({
+            nome: n,
+            ano: ehAno(n) ? parseInt(n, 10) : new Date().getFullYear(),
+          })));
+        }
+        setAbasModo(modo);
+      }
 
       // Só sugere quando não há mapa cadastrado — não sobrescreve trabalho salvo.
-      if (ehPadrao) {
-        // Texto não tem aba: o ano só pode vir de uma coluna.
-        const modo: AbasModo = texto ? "ano_na_coluna" : abasModo;
-        if (texto) { setAbasModo(modo); setAbasEscolhidas([]); }
-        const sug = sugerirMapa(tipo, cabecalho, modo, amostra);
-        setMapa(sug);
-        const naoCasou = camposDoTipo(tipo, modo, camposOpcionais).filter((c) => !sug[c.campo]).map((c) => c.rotulo);
-        setAviso(
-          naoCasou.length === 0
-            ? "Todas as colunas foram reconhecidas. Confira antes de salvar."
-            : `Não reconheci: ${naoCasou.join(", ")}. Ajuste manualmente abaixo.`,
-        );
-      }
-
-      // Abas cujo nome não é ano sugerem o modo "abas escolhidas".
-      const todosAno = nomesAbas.every((n) => Number.isFinite(parseInt(n, 10)));
-      if (!texto && !todosAno && abasModo === "ano_no_nome") {
-        setAbasModo("abas_escolhidas");
-        setAbasEscolhidas(nomesAbas.map((n) => ({
-          nome: n,
-          ano: Number.isFinite(parseInt(n, 10)) ? parseInt(n, 10) : new Date().getFullYear(),
-        })));
-      }
+      if (ehPadrao) sugerirEAvisar(cabecalho, amostra, modo, abaLida, previas.length);
     } catch (e) {
       setErro((e as Error).message);
       setPlanilha(null);
@@ -559,6 +606,7 @@ export default function DeParaPage() {
             mapa,
             cabecalho: planilha.cabecalho,
             campo: campoValor,
+            abas: abasQueEntram(),
           });
       if (resp.tipo !== "valores") throw new Error("Resposta inesperada do leitor.");
 
@@ -895,6 +943,19 @@ export default function DeParaPage() {
               </label>
               <input ref={inputArquivo} type="file" accept=".xlsx,.csv,.txt" disabled={carregando || salvando}
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) lerArquivo(f); }} />
+              {planilha && planilha.previas.length > 1 && (
+                <div className="field" style={{ marginTop: 10 }}>
+                  <label htmlFor="dp-aba-ref">Aba de referência</label>
+                  <select id="dp-aba-ref" value={planilha.abaLida} disabled={carregando || salvando}
+                    onChange={(e) => trocarAbaDeReferencia(e.target.value)}>
+                    {planilha.previas.map((p) => <option key={p.nome} value={p.nome}>{p.nome}</option>)}
+                  </select>
+                  <small>
+                    De qual aba sai o cabeçalho usado para montar o mapa. O sistema escolhe a que mais casa
+                    com os campos deste tipo de arquivo; troque se os dados estiverem em outra.
+                  </small>
+                </div>
+              )}
               <small>
                 Só para ler o cabeçalho e sugerir o mapa — <strong>este arquivo não é importado</strong>.
                 A importação continua em <Link href="/sada/atualizacao">Atualização da Dívida</Link>.
@@ -1305,7 +1366,7 @@ export default function DeParaPage() {
               </button>
               {planilha && (
                 <button className="btn secondary" disabled={salvando}
-                  onClick={() => { setMapa(sugerirMapa(tipo, planilha.cabecalho, abasModo)); setOk(""); }}>
+                  onClick={() => { setMapa(sugerirMapa(tipo, planilha.cabecalho, abasModo, planilha.amostra)); setOk(""); }}>
                   Detectar novamente
                 </button>
               )}
