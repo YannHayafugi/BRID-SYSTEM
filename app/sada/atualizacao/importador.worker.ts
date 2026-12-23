@@ -23,6 +23,7 @@
  */
 
 import * as XLSX from "xlsx";
+import { decodificarTexto, ehPlanilhaBinaria } from "@/lib/sada/texto";
 import {
   analisarQualidade,
   linhaVazia,
@@ -110,8 +111,13 @@ function analisar(msg: Extract<ParaWorker, { acao: "analisar" }>) {
   // leitura da dívida ativa de 14,5 s para 10,8 s. Conferido que as linhas
   // convertidas saem IDÊNTICAS às das opções antigas (mesmo hash, nos dois
   // tipos de planilha, inclusive com datas).
-  const wb = XLSX.read(msg.arquivo, {
-    type: "array",
+  // Arquivo de texto (CSV/TXT): a codificação é decidida aqui, igual ao
+  // caminho do servidor. Entregue em bytes, a biblioteca lê sempre como
+  // Windows-1252 e um CSV em UTF-8 chegaria com os acentos trocados.
+  const bytes = new Uint8Array(msg.arquivo);
+  const binaria = ehPlanilhaBinaria(bytes);
+  const wb = XLSX.read(binaria ? msg.arquivo : decodificarTexto(bytes), {
+    type: binaria ? "array" : "string",
     dense: true,
     cellText: false,
     cellNF: false,

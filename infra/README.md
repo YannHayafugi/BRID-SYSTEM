@@ -35,6 +35,7 @@ só os ajustes nossos:
 | `app/.env.example` | as três variáveis próprias do app |
 | `supabase/docker-compose.brid.yml` | portas presas ao localhost e memória do Postgres |
 | `nginx/brid-app.conf`, `nginx/brid-api.conf` | os dois vhosts |
+| `nginx/brid-unico.conf`, `nginx/brid-limites.conf` | app e API no mesmo nome, quando só há um |
 | `app/compose.sh` | o `docker compose` do app com os argumentos certos |
 | `aplicar-esquema.sh` | aplica os SQL na ordem, de dentro do servidor, uma vez cada |
 
@@ -237,6 +238,11 @@ sudo ln -s /etc/nginx/sites-available/brid-api.conf /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 sudo certbot --nginx -d app.seudominio.com.br -d api.seudominio.com.br
 ```
+
+**Só um nome apontando para o servidor?** Use `brid-unico.conf` no lugar dos
+dois: app e API atendem no mesmo nome, e o que separa é o caminho. O passo a
+passo está no cabeçalho do arquivo. Nesse arranjo `API_URL` é o próprio
+endereço do app (`https://nome`), sem `/api` nem porta.
 
 O vhost da API só deixa passar `/auth/v1`, `/rest/v1` e `/storage/v1`. O
 Studio — o painel de administração do banco — **não fica na internet**; abre

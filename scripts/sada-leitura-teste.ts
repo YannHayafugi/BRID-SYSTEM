@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lerArquivo, valorDaCelula, type ConfigIngestao } from "../lib/sada/ingestao";
+import { decodificarTexto, ehPlanilhaBinaria } from "../lib/sada/texto";
 
 let falhas = 0;
 function conferir(nome: string, obtido: unknown, esperado: unknown) {
@@ -98,6 +99,47 @@ async function main() {
   try { await ler("semano.csv", [boa(1)], { ...cfg, abasModo: "ano_no_nome" }); }
   catch (e) { erro = (e as Error).message; }
   conferir("CSV em modo de aba: recusa com explicação", erro.includes("não tem abas"), true);
+
+  // ------------------------------------------------- codificação e separador
+  // O mesmo arquivo, em Windows-1252 e em UTF-8 (com e sem BOM), separado por
+  // tabulação: tem de dar o MESMO registro. Lido na codificação errada, a
+  // situação com acento não casa com o DE/PARA e é gravada corrompida.
+  const comAcento: ConfigIngestao = {
+    ...cfg,
+    pares: [
+      { campo: "fase", valor_origem: "DÍVIDA/PARCELADA", valor_canonico: "PARCELADO" },
+      { campo: "sigla", valor_origem: "TX.LIC.FUNCIONAMENTO-ALVARÁ", valor_canonico: "TLF" },
+    ],
+  };
+  const tab = (l: string) => l.replace(/;/g, "\t");
+  const corpo = [tab(CAB), tab("2020;1;TX.LIC.FUNCIONAMENTO-ALVARÁ;123;DÍVIDA/PARCELADA;15/03/2019;02/01/2019;100.50"),
+    tab("2020;2;AÇÃO;123;Pago;15/03/2019;02/01/2019;10")].join("\r\n");
+  const variantes: [string, Buffer][] = [
+    ["win1252.csv", Buffer.from(corpo, "latin1")],
+    ["utf8.csv", Buffer.from(corpo, "utf8")],
+    ["utf8bom.csv", Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(corpo, "utf8")])],
+  ];
+  for (const [nome, bytes] of variantes) {
+    const caminho = join(dir, nome);
+    writeFileSync(caminho, bytes);
+    const g: Record<string, unknown>[] = [];
+    const r = await lerArquivo(caminho, nome, "divida_ativa", "12345678000190", comAcento,
+      async (bloco) => { g.push(...bloco); });
+    conferir(`${nome}: 2 linhas`, r.linhas, 2);
+    conferir(`${nome}: situação com acento traduzida`, g[0]?.fase, "PARCELADO");
+    conferir(`${nome}: tributo com acento traduzido`, g[0]?.sigla, "TLF");
+    conferir(`${nome}: acento preservado no que não tem par`, g[1]?.sigla, "AÇÃO");
+    conferir(`${nome}: primeira coluna reconhecida (ano)`, g[0]?.ano, 2020);
+    conferir(`${nome}: valor com ponto decimal`, g[0]?.valor, 100.5);
+  }
+  conferir("texto: UTF-8 válido é UTF-8", decodificarTexto(Buffer.from("AÇÃO", "utf8")), "AÇÃO");
+  conferir("texto: Windows-1252 é reconhecido", decodificarTexto(Buffer.from("AÇÃO", "latin1")), "AÇÃO");
+  conferir("texto: só ASCII", decodificarTexto(Buffer.from("IPTU", "latin1")), "IPTU");
+  conferir("texto: BOM não gruda na primeira coluna",
+    decodificarTexto(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("ano;x", "utf8")])), "ano;x");
+  conferir("binária: xlsx", ehPlanilhaBinaria(Buffer.from([0x50, 0x4b, 3, 4])), true);
+  conferir("binária: xls", ehPlanilhaBinaria(Buffer.from([0xd0, 0xcf, 0x11, 0xe0])), true);
+  conferir("binária: csv não é", ehPlanilhaBinaria(Buffer.from("ano;valor", "utf8")), false);
 
   // ------------------------------------------------- só cabeçalho
   const vazio = await ler("vazio.csv", []);

@@ -48,6 +48,13 @@ services:
       # Só no localhost: quem publica para fora, com TLS, é o nginx do host.
       # 5100 porque a 5000 já é do Gerador de Propostas neste servidor.
       - "${APP_BIND:-127.0.0.1:5100}:3000"
+    # O servidor do app (middleware e rotas) chama a API pelo MESMO endereço
+    # que o navegador usa. Quando esse endereço é o nome da própria máquina,
+    # o container o resolve para um endereço local e não chega a lugar
+    # nenhum: a sessão nunca é confirmada e o login volta para o login.
+    # API_HOST_LOCAL prende o nome ao nginx do host. Vazio = não faz nada.
+    extra_hosts:
+      - "${API_HOST_LOCAL:-api-local.invalid}:host-gateway"
     networks:
       - supabase
 

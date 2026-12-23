@@ -20,6 +20,7 @@
 
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
+import { conferidorUtf8, decodificador } from "./texto";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ExcelJS from "exceljs";
@@ -233,10 +234,20 @@ async function lerTexto(
   origensAusentes: Set<string>,
   registrarCobertos: (campos: string[]) => void,
 ) {
-  const rl = createInterface({
-    input: createReadStream(caminho, { encoding: "utf8" }),
-    crlfDelay: Infinity,
-  });
+  // Uma passada só para descobrir a codificação (ver lib/sada/texto.ts): a
+  // letra acentuada que denuncia o Windows-1252 pode estar em qualquer linha,
+  // e decidir pelo começo do arquivo erraria justamente os grandes.
+  const conferidor = conferidorUtf8();
+  for await (const bloco of createReadStream(caminho)) conferidor.alimentar(bloco as Buffer);
+  const dec = decodificador(conferidor.resultado());
+  const texto = Readable.from(
+    (async function* () {
+      for await (const bloco of createReadStream(caminho)) yield dec.decode(bloco as Buffer, { stream: true });
+      yield dec.decode();
+    })(),
+    { objectMode: false },
+  );
+  const rl = createInterface({ input: texto, crlfDelay: Infinity });
 
   let sep = ";";
   let compilado: MapaCompilado | null = null;
