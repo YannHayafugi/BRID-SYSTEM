@@ -5,12 +5,35 @@
 # A ordem importa: materializacao depende das views, validacao depende das
 # regras, e as permissoes vem por ultimo porque valem sobre tudo o que existe.
 # Linhas em branco e iniciadas por # sao ignoradas.
+#
+# CADA ARQUIVO RODA UMA VEZ. O que ja foi aplicado fica anotado na tabela
+# public.brid_migracao e e pulado na proxima execucao. Isso nao e capricho:
+# os arquivos de base recriam como VIEW o que um arquivo posterior converte
+# em MATERIALIZED VIEW, entao reaplicar a sequencia inteira quebra no
+# primeiro passo. Cada arquivo e idempotente sozinho; a sequencia nao e.
+#
+# O prefixo "sempre:" marca os que rodam em TODA execucao — os que olham para
+# o que existe no banco (ligar RLS, conceder permissao) e por isso precisam
+# ver as tabelas novas.
 
-# Esqueleto
+# Partida de um banco VAZIO. E o unico arquivo que cria gp_oficios,
+# gp_feedbacks e gp_solicitacoes_exclusao (reconstruidas a partir do codigo:
+# o DDL original nunca esteve no repositorio) e o bucket do Storage. Sem ele
+# o schema-unificado.sql para na primeira referencia a gp_oficios.
+# Nao apaga nada; num banco que ja tem as tabelas, passa batido.
+recriar-schema.sql
+
+# Esqueleto (traz o que mudou depois que o arquivo de partida foi gerado)
 schema-unificado.sql
 gp-profiles-superadmin.sql
 sada-schema.sql
 rls-gp-politicas.sql
+# gp_profiles ficou de fora do arquivo acima: a politica dela existia so no
+# banco antigo. Sem esta, ninguem le o proprio perfil e o login nao passa.
+gp-profiles-politicas.sql
+# As politicas so valem com a RLS ligada, e num banco novo ela nasce
+# desligada. O arquivo de politicas nao liga: presumia o banco antigo.
+sempre: gp-rls-ligar.sql
 
 # Cadastros e recursos que vieram depois
 sada-regras-tributarias.sql
@@ -18,6 +41,8 @@ sada-spec-e-envios.sql
 seed-spec-info-request-v1.sql
 sada-depara-ano-e-opcionais.sql
 sada-importacao-servidor.sql
+# Cria a tabela consulta_cnpj, que a view do arquivo seguinte consulta.
+consulta-cnpj.sql
 sada-cnpj-status.sql
 
 # Correcoes sobre o que ja existe
@@ -33,4 +58,4 @@ sada-deb-categoria-e-coortes.sql
 sada-deb-modelo.sql
 
 # SEMPRE POR ULTIMO
-zz-permissoes.sql
+sempre: zz-permissoes.sql

@@ -68,7 +68,19 @@ begin
        and c.relkind = 'r'
        and c.relname like 'gp\_%'
   loop
-    if t.relrowsecurity then
+    if t.relname = 'gp_profiles' then
+      -- Caso à parte, e é o que impede escalada de privilégio: a política
+      -- deixa o usuário alterar a PRÓPRIA linha, então o que ele pode mudar
+      -- nela tem de ser limitado por coluna. Com update na tabela inteira,
+      -- qualquer conta se marcaria admin, ativa e superadmin pela API.
+      -- Sem insert nem delete: a linha nasce pelo gatilho do cadastro.
+      if t.relrowsecurity then
+        execute 'grant select on public.gp_profiles to authenticated';
+        execute 'grant update (nome_completo, updated_at) on public.gp_profiles to authenticated';
+      else
+        abertas := abertas || t.relname;
+      end if;
+    elsif t.relrowsecurity then
       execute format(
         'grant select, insert, update, delete on public.%I to authenticated', t.relname);
     else
