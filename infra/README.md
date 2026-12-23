@@ -158,7 +158,7 @@ Copie `infra/.env.example` para `infra/.env` no servidor e preencha.
 e dá acesso à base inteira.
 
 No GitHub, em *Settings → Secrets*, cadastre `NEXT_PUBLIC_SUPABASE_URL` e
-`NEXT_PUBLIC_SUPABASE_ANON_KEY` — elas são inlinadas no build.
+`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — elas são inlinadas no build.
 
 ### Fase 3 — Banco (≈1 h)
 

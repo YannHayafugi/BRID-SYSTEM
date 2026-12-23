@@ -92,10 +92,12 @@ services:
     environment:
       GOTRUE_API_HOST: 0.0.0.0
       GOTRUE_API_PORT: 9999
-      API_EXTERNAL_URL: ${SITE_URL:?defina SITE_URL}
+      # Onde o GoTrue e alcancado de fora: a origem da API (Kong), nao a do
+      # app. Trocar as duas faz o link de confirmacao apontar para o lugar errado.
+      API_EXTERNAL_URL: ${API_URL:?defina API_URL}
       GOTRUE_DB_DRIVER: postgres
       GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${POSTGRES_PASSWORD}@db:5432/postgres
-      GOTRUE_SITE_URL: ${SITE_URL}
+      GOTRUE_SITE_URL: ${SITE_URL:?defina SITE_URL}
       GOTRUE_URI_ALLOW_LIST: ${SITE_URL}
       # Cadastro fechado: as contas são de servidores públicos e do time,
       # criadas por quem administra. Deixar aberto permitiria qualquer um
@@ -211,7 +213,7 @@ services:
       # repetir aqui não muda o que o navegador recebe. O que importa em
       # runtime é a chave secreta.
       SUPABASE_SECRET_KEY: ${SERVICE_ROLE_KEY}
-      NEXT_PUBLIC_SUPABASE_URL: ${SITE_URL}
+      NEXT_PUBLIC_SUPABASE_URL: ${API_URL}
       # Conexão DIRETA ao Postgres, para o COPY da importação de planilha.
       # Agora é a rede interna do Docker em vez da internet: é aqui que a
       # ingestão de milhões de linhas ganha mais.
