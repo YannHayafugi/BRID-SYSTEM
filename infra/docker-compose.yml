@@ -54,9 +54,10 @@ services:
       # os padrões do Postgres são para uma máquina pequena e deixariam o
       # refresh das materialized views bem mais lento do que precisa.
       - ./postgres/tuning.conf:/etc/postgresql-custom/tuning.conf:ro
-      # Esquema do zero, na ordem. Só roda no PRIMEIRO start, com o volume
-      # vazio — depois disso é ignorado. Migração posterior é na mão.
-      - ../supabase/schema-unificado.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+      # O ESQUEMA NÃO É APLICADO AQUI. Quem aplica é `npm run sada:migrar`,
+      # que conhece a ordem dos dezesseis arquivos e diz onde parou. Montar
+      # um deles em /docker-entrypoint-initdb.d aplicaria só o primeiro, e
+      # uma falha ali ficaria enterrada no log do container.
     command:
       - postgres
       - -c

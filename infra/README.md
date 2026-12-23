@@ -184,6 +184,10 @@ No GitHub, em *Settings → Secrets*, cadastre `NEXT_PUBLIC_SUPABASE_URL` e
    select public.sada_refresh_mvs();
    ```
 
+> `gp-profiles-superadmin.sql` cria duas colunas que existiam só no banco
+> antigo, feitas à mão no painel. Sem ele, toda rota do SADA responderia
+> "Sessão expirada" num banco novo.
+>
 > Três migrações nunca foram aplicadas em lugar nenhum:
 > `sada-deb-categoria-e-coortes.sql`, `sada-deb-modelo.sql` e
 > `sada-incoerencia-encargo-invertido.sql`. As telas de debênture e a

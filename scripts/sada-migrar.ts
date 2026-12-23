@@ -41,6 +41,9 @@ import { Client } from "pg";
 const ORDEM = [
   // Esqueleto: tabelas do app e do SADA.
   "schema-unificado.sql",
+  // Logo depois do esqueleto: getProfileAtual lê estas colunas em toda
+  // requisição, e elas nunca tinham entrado em SQL nenhum do repositório.
+  "gp-profiles-superadmin.sql",
   "sada-schema.sql",
   "rls-gp-politicas.sql",
   // Cadastros e recursos que vieram depois.
