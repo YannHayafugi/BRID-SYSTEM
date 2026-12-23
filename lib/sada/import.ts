@@ -119,6 +119,21 @@ export interface RegraQualidade {
 }
 
 const vazio = (v: unknown) => v === null || v === undefined || String(v).trim() === "";
+
+const mesValido = (v: unknown) =>
+  typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 12;
+const anoValido = (v: unknown) =>
+  typeof v === "number" && Number.isInteger(v) && v >= 1980 && v <= 2100;
+
+/**
+ * Data em mês + ano, julgada só quando o mapa cobre os dois campos (a guarda
+ * `in` evita reprovar quem montou o registro de outro jeito).
+ */
+const dataFaltando = (r: Record<string, unknown>, mes: string, ano: string) =>
+  (mes in r || ano in r) && !(mesValido(r[mes]) && anoValido(r[ano]));
+
+/** Situações aceitas — repetidas aqui para este módulo não importar ./depara. */
+const SITUACOES_ACEITAS = new Set(["PAGO", "EM ABERTO", "PARCELADO", "CANCELADO"]);
 const naoPositivo = (v: unknown) => v === null || v === undefined || Number(v) <= 0;
 const docZerado = (v: unknown) =>
   vazio(v) || /^0+$/.test(String(v).replace(/\D/g, ""));
@@ -181,6 +196,40 @@ export const REGRAS_QUALIDADE: Record<TipoSada, RegraQualidade[]> = {
   divida_ativa: [
     ...REGRAS_COMUNS,
     {
+      // Linha vazia é dado ruim do ente: avisa, lista e deixa importar.
+      codigo: "situacao_vazia",
+      campo: "fase",
+      rotulo: "Situação vazia (não dá para saber se o título está pago ou em aberto)",
+      severidade: "aviso",
+      falha: (r) => vazio(r.fase),
+    },
+    {
+      // Valor fora do conjunto é mapeamento que falta, e BLOQUEIA: ao
+      // contrário do campo vazio, isto se resolve em um minuto no DE/PARA de
+      // valores, e deixar passar faria "pago" significar coisas diferentes
+      // de ente para ente — estoque e recuperação deixariam de ser somáveis.
+      codigo: "situacao_fora_do_padrao",
+      campo: "fase",
+      rotulo:
+        "Situação fora do padrão — traduza no DE/PARA de valores para PAGO, EM ABERTO, PARCELADO ou CANCELADO",
+      severidade: "bloqueio",
+      falha: (r) => !vazio(r.fase) && !SITUACOES_ACEITAS.has(String(r.fase)),
+    },
+    {
+      codigo: "vencimento_invalido",
+      campo: "mes_venc",
+      rotulo: "Vencimento ausente ou inválido (sem ele não há data de inscrição nem cálculo de encargos)",
+      severidade: "aviso",
+      falha: (r) => dataFaltando(r, "mes_venc", "ano_venc"),
+    },
+    {
+      codigo: "lancamento_invalido",
+      campo: "mes_lancto",
+      rotulo: "Data de lançamento ausente ou inválida",
+      severidade: "aviso",
+      falha: (r) => dataFaltando(r, "mes_lancto", "ano_lancto"),
+    },
+    {
       codigo: "valor_nao_positivo",
     campo: "valor",
       rotulo: "Valor principal nulo ou ≤ 0",
@@ -198,6 +247,14 @@ export const REGRAS_QUALIDADE: Record<TipoSada, RegraQualidade[]> = {
   lancamentos: [
     ...REGRAS_COMUNS,
     {
+      // No arquivo de lançamentos o ano do lançamento é o exercício.
+      codigo: "lancamento_invalido",
+      campo: "mes_lancto",
+      rotulo: "Data de lançamento ausente ou inválida",
+      severidade: "aviso",
+      falha: (r) => dataFaltando(r, "mes_lancto", "exercicio"),
+    },
+    {
       codigo: "valor_nao_positivo",
     campo: "valor",
       rotulo: "Valor do lançamento nulo ou ≤ 0",
@@ -208,6 +265,13 @@ export const REGRAS_QUALIDADE: Record<TipoSada, RegraQualidade[]> = {
   recebimentos: [
     ...REGRAS_COMUNS,
     {
+      codigo: "vencimento_invalido",
+      campo: "mes_venc",
+      rotulo: "Vencimento ausente ou inválido",
+      severidade: "aviso",
+      falha: (r) => dataFaltando(r, "mes_venc", "ano_venc"),
+    },
+    {
       codigo: "totaldam_nao_positivo",
     campo: "totaldam",
       rotulo: "Total do DAM nulo ou ≤ 0",
@@ -217,6 +281,13 @@ export const REGRAS_QUALIDADE: Record<TipoSada, RegraQualidade[]> = {
   ],
   recebimentos_da: [
     ...REGRAS_COMUNS,
+    {
+      codigo: "vencimento_invalido",
+      campo: "mes_venc",
+      rotulo: "Vencimento ausente ou inválido",
+      severidade: "aviso",
+      falha: (r) => dataFaltando(r, "mes_venc", "ano_venc"),
+    },
     {
       codigo: "totaldam_nao_positivo",
     campo: "totaldam",

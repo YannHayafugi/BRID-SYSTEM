@@ -18,7 +18,7 @@ import { ROTULO_TIPO, TIPOS_SADA, TipoSada } from "@/lib/sada/import";
 import {
   AbaEscolhida, AbasModo, camposDoTipo, CampoValor, chaveValor, compilarMapa,
   AcaoCascata, aplicarNaCascata, degraus, ehCascata, ehConstante, Mapa, podeDispensar,
-  RegraMapa, RegraSimples, sugerirMapa, Transform, validarMapa,
+  RegraMapa, RegraSimples, SITUACOES, sugerirMapa, Transform, validarMapa,
 } from "@/lib/sada/depara";
 // Só os tipos: o `xlsx` fica no bundle do worker, não no desta tela.
 import type { DoPlanilhaWorker, ParaPlanilhaWorker } from "./planilha.worker";
@@ -78,6 +78,7 @@ const CASCATA = "\u0000cascata";
 /** Transforms oferecidos por tipo de campo. Só aparece onde muda algo. */
 const TRANSFORMS_INT: { valor: Transform | ""; rotulo: string }[] = [
   { valor: "", rotulo: "número da própria coluna" },
+  { valor: "data_dia", rotulo: "dia extraído de uma data" },
   { valor: "data_mes", rotulo: "mês extraído de uma data" },
   { valor: "data_ano", rotulo: "ano extraído de uma data" },
 ];
@@ -1308,7 +1309,7 @@ export default function DeParaPage() {
               <select value={campoValor} disabled={salvando}
                 onChange={(e) => { setCampoValor(e.target.value as CampoValor); setPares([]); }}>
                 <option value="sigla">Sigla do tributo</option>
-                <option value="fase">Fase / situação</option>
+                <option value="fase">Situação (pago, em aberto…)</option>
               </select>
             </div>
             <button className="btn secondary" disabled={salvando || carregando || !planilha}
@@ -1340,9 +1341,27 @@ export default function DeParaPage() {
                           j === i ? { ...x, valor_origem: e.target.value } : x))} />
                     </td>
                     <td>
-                      <input value={p.valor_canonico} disabled={salvando} placeholder="deixe vazio para não traduzir"
-                        onChange={(e) => setPares((l) => l.map((x, j) =>
-                          j === i ? { ...x, valor_canonico: e.target.value } : x))} />
+                      {campoValor === "fase" ? (
+                        // Lista fechada, e não texto: a situação só pode
+                        // assumir estes quatro valores, e um campo livre
+                        // convidaria a digitar um quinto — que o importador
+                        // bloquearia logo depois.
+                        <select value={p.valor_canonico} disabled={salvando}
+                          onChange={(e) => setPares((l) => l.map((x, j) =>
+                            j === i ? { ...x, valor_canonico: e.target.value } : x))}>
+                          <option value="">— escolha —</option>
+                          {/* Tradução antiga fora do padrão continua visível,
+                              para ser corrigida, em vez de sumir da tela. */}
+                          {p.valor_canonico && !(SITUACOES as readonly string[]).includes(p.valor_canonico) && (
+                            <option value={p.valor_canonico}>{p.valor_canonico} (fora do padrão)</option>
+                          )}
+                          {SITUACOES.map((sit) => <option key={sit} value={sit}>{sit}</option>)}
+                        </select>
+                      ) : (
+                        <input value={p.valor_canonico} disabled={salvando} placeholder="deixe vazio para não traduzir"
+                          onChange={(e) => setPares((l) => l.map((x, j) =>
+                            j === i ? { ...x, valor_canonico: e.target.value } : x))} />
+                      )}
                     </td>
                     <td>
                       <button className="btn secondary" disabled={salvando}

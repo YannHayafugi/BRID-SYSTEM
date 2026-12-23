@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { BarrasHorizontais, BarrasMensais } from "@/app/components/DashboardCharts";
 import PrevisaoOrcamentaria from "@/app/components/PrevisaoOrcamentaria";
+import type { ResumoArquivos } from "@/lib/sada/arquivos";
 
 interface Dados {
   kpis: {
@@ -22,6 +23,8 @@ interface Dados {
   arrecadacaoPorAno: { ano: number; normal: number; da: number }[];
   recuperacaoPorTributo: { sigla: string; estoque: number; arrecadado: number; caixa: number; pct: number }[];
   rankingTributos: { sigla: string; estoque: number }[];
+  /** Nulo quando o banco ainda não tem a view — "não sei", não "está tudo aqui". */
+  arquivos: ResumoArquivos | null;
   topDevedores: { cnpj_cpf: string; divida: number; titulos: number }[];
 }
 
@@ -144,6 +147,54 @@ export default function SadaPage() {
           ⚠ {qualidade.totalOcorrencias.toLocaleString("pt-BR")} ocorrências de dados incorretos ou vazios
           em {qualidade.comProblema} verificações — ver detalhes →
         </Link>
+      )}
+
+      {/* Os quatro arquivos que todo ente precisa mandar. Vem ANTES dos
+          números de propósito: com arquivo em falta, os KPIs abaixo estão
+          incompletos e parecem inteiros — quem lê precisa saber disso
+          primeiro. Com tudo entregue, vira uma linha só e sai do caminho. */}
+      {d.arquivos && d.arquivos.entes > 0 && (
+        d.arquivos.faltando === 0 ? (
+          <p className="sada-arquivos-ok">
+            ✓ Os quatro arquivos obrigatórios estão importados
+            {d.arquivos.entes > 1 ? ` nos ${d.arquivos.entes} entes` : ""}.
+          </p>
+        ) : (
+          <section className="card sada-arquivos" style={{ marginBottom: 16 }}>
+            <h2 style={{ marginTop: 0 }}>
+              Faltam arquivos obrigatórios
+              <small>
+                {d.arquivos.entes > 1
+                  ? `${d.arquivos.completos} de ${d.arquivos.entes} entes com os quatro`
+                  : "todo ente precisa dos quatro"}
+              </small>
+            </h2>
+            <ul className="deb-exigencias">
+              {d.arquivos.arquivos.map((a) => {
+                const falta = a.entesSem.length > 0;
+                return (
+                  <li key={a.tipo} className={falta ? "falta" : "ok"}>
+                    <span className="marca" aria-hidden>{falta ? "!" : "✓"}</span>
+                    <div>
+                      <strong>{a.rotulo}</strong>
+                      <small>
+                        {falta
+                          ? d.arquivos!.entes > 1
+                            ? `falta em ${a.entesSem.length}: ${a.entesSem.slice(0, 4).map(cpfCnpj).join(", ")}${a.entesSem.length > 4 ? "…" : ""}`
+                            : `não importado — ${a.serve}`
+                          : `${a.linhas.toLocaleString("pt-BR")} linhas${a.anoInicio ? ` · ${a.anoInicio}–${a.anoFim}` : ""}`}
+                      </small>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="deb-aviso">
+              Os números abaixo consideram só o que já foi importado.{" "}
+              <Link href="/sada/atualizacao">Importar o que falta →</Link>
+            </p>
+          </section>
+        )
       )}
 
       {/* KPIs */}

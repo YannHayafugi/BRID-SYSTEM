@@ -26,7 +26,9 @@ export type TipoDado = "texto" | "int" | "num" | "data";
  * Novos transforms entram aqui e em `converter()` sem migração de banco: o
  * mapa guarda o nome como string.
  */
-export type Transform = "texto" | "int" | "num" | "data" | "data_mes" | "data_ano";
+export type Transform =
+  | "texto" | "int" | "num" | "data"
+  | "data_dia" | "data_mes" | "data_ano";
 
 /** Um degrau: uma coluna da planilha, ou um valor fixo. */
 export type RegraSimples =
@@ -154,6 +156,52 @@ export function aplicarNaCascata(r: RegraMapa, acao: AcaoCascata): RegraMapa {
 }
 
 // =====================================================================
+// Situação do crédito — conjunto fixo
+// =====================================================================
+
+/**
+ * Os valores que a situação pode ter depois de importada.
+ *
+ * Fixo de propósito: "pago" precisa significar a mesma coisa em todo ente
+ * para que estoque e recuperação sejam somáveis. Cada prefeitura escreve do
+ * seu jeito ("Pg", "Quitado", "Liq."); a tradução é feita no DE/PARA de
+ * valores, e o que não for traduzido BLOQUEIA a importação — ver a regra
+ * `situacao_fora_do_padrao` em ./import.
+ */
+export const SITUACOES = ["PAGO", "EM ABERTO", "PARCELADO", "CANCELADO"] as const;
+export type Situacao = (typeof SITUACOES)[number];
+
+/**
+ * Grafias que são a MESMA palavra, só com outra caixa, gênero ou acento.
+ * Curto de propósito: tudo o que exige interpretar — "prescrito" é cancelado?
+ * "ajuizado" é em aberto? — fica de fora e vai para o DE/PARA de valores,
+ * onde alguém decide. Adivinhar aqui mudaria a carteira sem ninguém ver.
+ */
+const GRAFIAS_SITUACAO: Record<string, Situacao> = {
+  pago: "PAGO", paga: "PAGO", quitado: "PAGO", quitada: "PAGO",
+  emaberto: "EM ABERTO", aberto: "EM ABERTO", aberta: "EM ABERTO",
+  parcelado: "PARCELADO", parcelada: "PARCELADO", emparcelamento: "PARCELADO",
+  cancelado: "CANCELADO", cancelada: "CANCELADO",
+};
+
+/** A situação canônica de um valor, ou null quando ele não é reconhecido. */
+export function situacaoCanonica(v: unknown): Situacao | null {
+  if (v === null || v === undefined) return null;
+  return GRAFIAS_SITUACAO[normalizar(v)] ?? null;
+}
+
+/**
+ * O que os importadores gravam na situação, depois do DE/PARA de valores.
+ *
+ * Valor reconhecido vira o canônico. Valor NÃO reconhecido passa como veio:
+ * trocá-lo por nulo esconderia o problema, e é justamente por ele continuar
+ * ali que a regra de qualidade consegue acusar e dizer qual foi.
+ */
+export function padronizarSituacao(v: unknown): unknown {
+  return situacaoCanonica(v) ?? v;
+}
+
+// =====================================================================
 // Catálogo de campos de destino
 //
 // `sinonimos` alimenta a auto-detecção pelo cabeçalho. São palpites: até
@@ -169,6 +217,14 @@ export interface CampoDestino {
   obrigatorio?: boolean;
   /** Não bloqueia, mas a tela avisa quando fica sem origem. */
   recomendado?: boolean;
+  /**
+   * Valor gravado quando o mapa NÃO traz regra para o campo.
+   *
+   * Existe para a situação nos arquivos de recebimento: quem está num arquivo
+   * de pagamentos está pago por definição, e exigir do ente uma coluna
+   * dizendo isso seria pedir o óbvio. Uma regra no mapa sempre vence o padrão.
+   */
+  padrao?: string;
   sinonimos: string[];
 }
 
@@ -199,6 +255,9 @@ const IDENTIFICACAO: CampoDestino[] = [
     campo: "cnpj_cpf",
     rotulo: "CNPJ/CPF do contribuinte",
     tipo: "texto",
+    // Obrigatório em todos os tipos: sem saber de quem é o crédito não há
+    // devedor, nem concentração, nem cruzamento entre os arquivos.
+    obrigatorio: true,
     sinonimos: ["cnpjcpf", "cpfcnpj", "cnpj", "cpf", "documento", "doc", "contribuinte", "nrdocumento"],
   },
   {
@@ -209,29 +268,83 @@ const IDENTIFICACAO: CampoDestino[] = [
   },
   {
     campo: "fase",
-    rotulo: "Fase / situação",
+    rotulo: "Situação (pago, em aberto, parcelado, cancelado)",
     tipo: "texto",
-    sinonimos: ["fase", "situacao", "status", "estagio", "etapa"],
+    sinonimos: ["fase", "situacao", "status", "estagio", "etapa", "situacaodivida", "sit"],
   },
 ];
 
+/**
+ * Data de vencimento, em três campos.
+ *
+ * O OBRIGATÓRIO É TER O VENCIMENTO, não tê-lo com o dia: mês e ano bloqueiam,
+ * o dia só avisa. Há sistema de prefeitura que exporta a competência e não a
+ * data, e barrá-lo deixaria o ente sem importação nenhuma. O preço de ficar
+ * sem o dia é a data de inscrição sair marcada como aproximada (ver
+ * ./inscricao).
+ *
+ * Uma coluna de data completa alimenta os três de uma vez, com os transforms
+ * data_dia, data_mes e data_ano — é o que a detecção automática monta.
+ */
 const VENCIMENTO: CampoDestino[] = [
+  {
+    campo: "dia_venc",
+    rotulo: "Dia de vencimento",
+    tipo: "int",
+    recomendado: true,
+    sinonimos: ["diavenc", "diavencimento", "diavcto"],
+  },
   {
     campo: "mes_venc",
     rotulo: "Mês de vencimento",
     tipo: "int",
+    obrigatorio: true,
     sinonimos: ["mesvenc", "mesvencimento", "mesven", "mesvcto"],
   },
   {
     campo: "ano_venc",
     rotulo: "Ano de vencimento",
     tipo: "int",
+    obrigatorio: true,
     sinonimos: ["anovenc", "anovencimento", "anoven", "anovcto", "exerciciovenc"],
   },
 ];
 
+/** Data de lançamento na dívida ativa. Mesma regra do vencimento. */
+const LANCAMENTO_NA_DA: CampoDestino[] = [
+  {
+    campo: "dia_lancto",
+    rotulo: "Dia do lançamento",
+    tipo: "int",
+    recomendado: true,
+    sinonimos: ["dialancto", "dialancamento"],
+  },
+  {
+    campo: "mes_lancto",
+    rotulo: "Mês do lançamento",
+    tipo: "int",
+    obrigatorio: true,
+    sinonimos: ["meslancto", "meslancamento"],
+  },
+  {
+    campo: "ano_lancto",
+    rotulo: "Ano do lançamento",
+    tipo: "int",
+    obrigatorio: true,
+    sinonimos: ["anolancto", "anolancamento", "exerciciolancamento"],
+  },
+];
+
+/** Marca como obrigatórios, numa cópia, os campos citados. */
+const exigindo = (lista: CampoDestino[], campos: string[]): CampoDestino[] =>
+  lista.map((c) => (campos.includes(c.campo) ? { ...c, obrigatorio: true } : c));
+
+/** Dá valor padrão, numa cópia, ao campo citado. */
+const comPadrao = (lista: CampoDestino[], campo: string, padrao: string): CampoDestino[] =>
+  lista.map((c) => (c.campo === campo ? { ...c, padrao } : c));
+
 const VALORES_RECEBIMENTO: CampoDestino[] = [
-  { campo: "valor", rotulo: "Valor principal", tipo: "num", sinonimos: ["valor", "vlprincipal", "principal", "vloriginal", "vlr"] },
+  { campo: "valor", rotulo: "Valor principal", tipo: "num", obrigatorio: true, sinonimos: ["valor", "vlprincipal", "principal", "vloriginal", "vlr"] },
   { campo: "vlam", rotulo: "Atualização monetária (VLAM)", tipo: "num", sinonimos: ["vlam", "atualizacao", "correcao", "atualizacaomonetaria"] },
   { campo: "vljm", rotulo: "Juros de mora (VLJM)", tipo: "num", sinonimos: ["vljm", "juros", "jurosmora"] },
   { campo: "vlmm", rotulo: "Multa de mora (VLMM)", tipo: "num", sinonimos: ["vlmm", "multa", "multamora"] },
@@ -261,9 +374,13 @@ export const CAMPO_ANO: CampoDestino = {
 };
 
 export const CAMPOS_DESTINO: Record<TipoSada, CampoDestino[]> = {
+  // Os cinco da regra: CPF/CNPJ, situação, vencimento, lançamento e valor —
+  // mais a sigla, que já era obrigatória e segue sendo (sem ela não há
+  // categoria nem regra tributária por tributo).
   divida_ativa: [
-    ...IDENTIFICACAO,
+    ...exigindo(IDENTIFICACAO, ["fase"]),
     ...VENCIMENTO,
+    ...LANCAMENTO_NA_DA,
     { campo: "valor", rotulo: "Valor principal", tipo: "num", obrigatorio: true, sinonimos: ["valor", "vlprincipal", "principal", "vloriginal", "vlr"] },
     { campo: "atualizacao", rotulo: "Atualização monetária", tipo: "num", sinonimos: ["atualizacao", "correcao", "vlam", "atualizacaomonetaria"] },
     { campo: "juros", rotulo: "Juros", tipo: "num", sinonimos: ["juros", "vljm", "jurosmora"] },
@@ -272,18 +389,22 @@ export const CAMPOS_DESTINO: Record<TipoSada, CampoDestino[]> = {
   ],
   lancamentos: [
     ...IDENTIFICACAO,
-    { campo: "mes_lancto", rotulo: "Mês do lançamento", tipo: "int", sinonimos: ["meslancto", "meslancamento", "mes"] },
-    { campo: "exercicio", rotulo: "Exercício", tipo: "int", sinonimos: ["exercicio", "anoexercicio", "ano", "competencia"] },
+    // A data de lançamento aqui é dia + mês + exercício: o ano do lançamento
+    // É o exercício, e a coluna já existia com esse nome.
+    { campo: "dia_lancto", rotulo: "Dia do lançamento", tipo: "int", recomendado: true, sinonimos: ["dialancto", "dialancamento", "dia"] },
+    { campo: "mes_lancto", rotulo: "Mês do lançamento", tipo: "int", obrigatorio: true, sinonimos: ["meslancto", "meslancamento", "mes"] },
+    { campo: "exercicio", rotulo: "Exercício (ano do lançamento)", tipo: "int", obrigatorio: true, sinonimos: ["exercicio", "anoexercicio", "ano", "competencia"] },
     { campo: "valor", rotulo: "Valor do lançamento", tipo: "num", obrigatorio: true, sinonimos: ["valor", "vlr", "vllancado", "vllancamento"] },
   ],
+  // Recebimento é pago por definição: a situação não precisa de coluna.
   recebimentos: [
-    ...IDENTIFICACAO,
+    ...comPadrao(IDENTIFICACAO, "fase", "PAGO"),
     { campo: "data_contrato", rotulo: "Data do contrato", tipo: "texto", sinonimos: ["datacontrato", "dtcontrato", "contrato"] },
     ...VENCIMENTO,
     ...VALORES_RECEBIMENTO,
   ],
   recebimentos_da: [
-    ...IDENTIFICACAO,
+    ...comPadrao(IDENTIFICACAO, "fase", "PAGO"),
     { campo: "data_contrato", rotulo: "Data do contrato", tipo: "texto", sinonimos: ["datacontrato", "dtcontrato", "contrato"] },
     ...VENCIMENTO,
     ...VALORES_RECEBIMENTO,
@@ -450,6 +571,7 @@ export function converter(v: unknown, t: Transform): unknown {
     case "num": return numero(v);
     case "data": { const d = parseData(v); return d ? iso(d) : null; }
     case "data_mes": { const d = parseData(v); return d ? d.mes : null; }
+    case "data_dia": { const d = parseData(v); return d ? d.dia : null; }
     case "data_ano": { const d = parseData(v); return d ? d.ano : null; }
     default: return texto(v);
   }
@@ -550,6 +672,11 @@ export function compilarMapa(
   for (const def of campos) {
     const regra = mapa[def.campo];
     if (!regra) {
+      if (def.padrao !== undefined) {
+        const valor = converter(def.padrao, TRANSFORM_PADRAO[def.tipo]);
+        passos.push({ campo: def.campo, ler: () => valor });
+        continue;
+      }
       if (def.obrigatorio) faltando.push(def.campo);
       else if (def.recomendado) semRecomendado.push(def.campo);
       continue;
@@ -728,12 +855,16 @@ export function sugerirMapa(
   // a similaridade consumia a coluna para mes_venc e deixava ano_venc órfão,
   // sem transform nenhum. Resolvendo o par primeiro, a coluna de data já sai
   // daqui marcada como usada e com os dois transforms corretos.
-  const PARES: [string, string, string[]][] = [
-    ["mes_venc", "ano_venc", ["datavencimento", "dtvencimento", "vencimento", "dtvenc", "datavenc"]],
-    ["mes_arrec", "ano_arrec", ["dataarrecadacao", "dtarrecadacao", "arrecadacao", "datapagamento", "dtpagto", "datapagto"]],
-    ["mes_lancto", "exercicio", ["datalancamento", "dtlancamento", "lancamento", "datalancto"]],
+  // O primeiro elemento é o campo do DIA, quando o tipo tem um: a mesma
+  // coluna passa a alimentar os três. Sem isso a detecção jogaria o dia fora
+  // justamente no caso em que o ente o mandou.
+  const PARES: [string | null, string, string, string[]][] = [
+    ["dia_venc", "mes_venc", "ano_venc", ["datavencimento", "dtvencimento", "vencimento", "dtvenc", "datavenc"]],
+    [null, "mes_arrec", "ano_arrec", ["dataarrecadacao", "dtarrecadacao", "arrecadacao", "datapagamento", "dtpagto", "datapagto"]],
+    ["dia_lancto", "mes_lancto", "exercicio", ["datalancamento", "dtlancamento", "lancamento", "datalancto"]],
+    ["dia_lancto", "mes_lancto", "ano_lancto", ["datalancamento", "dtlancamento", "lancamento", "datalancto"]],
   ];
-  for (const [campoMes, campoAno, pistas] of PARES) {
+  for (const [campoDia, campoMes, campoAno, pistas] of PARES) {
     const temMes = campos.some((c) => c.campo === campoMes);
     const temAno = campos.some((c) => c.campo === campoAno);
     if (!temMes || !temAno) continue;
@@ -745,6 +876,9 @@ export function sugerirMapa(
 
     if (!mapa[campoMes]) mapa[campoMes] = { origem: col.bruto, transform: "data_mes" };
     if (!mapa[campoAno]) mapa[campoAno] = { origem: col.bruto, transform: "data_ano" };
+    if (campoDia && campos.some((c) => c.campo === campoDia) && !mapa[campoDia]) {
+      mapa[campoDia] = { origem: col.bruto, transform: "data_dia" };
+    }
     usadas.add(col.i);
   }
 

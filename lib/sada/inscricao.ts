@@ -10,10 +10,10 @@
  * estoque. Um erro aqui não aparece como erro: aparece como uma carteira com
  * outro perfil de recuperação.
  *
- * LIMITE CONHECIDO DA BASE: `sada_divida_ativa` guarda apenas `mes_venc` e
- * `ano_venc` — o DIA do vencimento é descartado na ingestão (o DE/PARA tem
- * transformações `data_mes` e `data_ano` que quebram a data completa em duas
- * colunas). Sem o dia, a conta não fecha no dia exato, e é por isso que
+ * O DIA É OPCIONAL NA BASE. `dia_venc` existe desde que o DE/PARA passou a
+ * exigir o vencimento, mas só é preenchido quando o ente manda a data
+ * completa — há sistema que exporta a competência (mês e ano) e nada mais.
+ * Sem o dia a conta não fecha no dia exato, e é por isso que
  * `estimarInscricao` devolve a precisão junto com a data, em vez de fingir
  * exatidão que o dado não tem.
  */

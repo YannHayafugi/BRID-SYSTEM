@@ -1176,3 +1176,12 @@ textarea {
 .casc-degraus input { margin: 0; max-width: 100%; }
 .casc-botoes { display: inline-flex; gap: 2px; margin-left: auto; }
 .casc-botoes .btn { padding: 1px 7px; line-height: 1.5; }
+
+/* ---------- SADA · arquivos obrigatórios (dashboard) ---------- */
+
+.sada-arquivos h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.sada-arquivos h2 small { font-size: 13px; font-weight: 600; color: var(--cinza); }
+.sada-arquivos .deb-exigencias { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+/* Tudo entregue: uma linha discreta, para não competir com os números. */
+.sada-arquivos-ok { margin: 0 0 16px; font-size: 13px; color: var(--cinza); }
