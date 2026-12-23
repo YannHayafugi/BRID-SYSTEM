@@ -12,6 +12,8 @@ import {
   validarMapa,
 } from "@/lib/sada/depara";
 import { somenteDigitos } from "@/lib/mascaras";
+import { COLUNAS_DEPARA, escolherMapa, paraPainel, type LinhaDePara } from "@/lib/sada/depara-banco";
+import { montarPainel, type VinculoDoPainel } from "@/lib/sada/depara-painel";
 
 export const runtime = "nodejs";
 
@@ -43,8 +45,52 @@ function semAcesso(profile: { is_superadmin?: boolean; pode_ver_sada?: boolean }
   return null;
 }
 
-const COLUNAS =
-  "cnpj_orgao, tipo, nome, abas_modo, abas, mapa, campos_opcionais, observacao, updated_at, criado_por";
+const COLUNAS = COLUNAS_DEPARA;
+
+/**
+ * GET /api/sada/depara?painel=1 — para cada ente, o estado do DE/PARA de cada
+ * um dos quatro arquivos obrigatórios, e a lista de clientes para escolher o
+ * ente sem digitar CNPJ.
+ */
+async function painel(ehSuper: boolean) {
+  const sb = getSupabaseAdmin();
+  const [mapas, vinculos, orgaos, importados] = await Promise.all([
+    sb.from("sada_depara").select(COLUNAS),
+    sb.from("sada_ente_cnpj").select("cnpj_orgao, orgao_id, apelido"),
+    sb.from("gp_orgaos").select("id, razao_social, cidade, uf").order("razao_social"),
+    // CNPJ que já tem planilha e ainda não é de cliente nenhum.
+    sb.from("sada_entes_pendentes").select("cnpj_orgao"),
+  ]);
+  const err = [mapas, vinculos, orgaos, importados].find((r) => r.error);
+  if (err?.error) return NextResponse.json({ erro: err.error.message }, { status: 500 });
+
+  const nomeOrgao = new Map((orgaos.data ?? []).map((o) => [String(o.id), String(o.razao_social)]));
+  const vinc: VinculoDoPainel[] = (vinculos.data ?? [])
+    .filter((v) => nomeOrgao.has(String(v.orgao_id)))
+    .map((v) => ({
+      cnpj: String(v.cnpj_orgao),
+      clienteId: String(v.orgao_id),
+      cliente: nomeOrgao.get(String(v.orgao_id))!,
+      apelido: (v.apelido as string) || null,
+    }));
+
+  return NextResponse.json({
+    entes: montarPainel(
+      ((mapas.data ?? []) as unknown as LinhaDePara[]).map(paraPainel),
+      vinc,
+      (importados.data ?? []).map((p) => String(p.cnpj_orgao)),
+    ),
+    // TODOS os clientes, e não só os que já têm CNPJ no SADA: o DE/PARA é a
+    // primeira coisa que se cadastra para um cliente novo.
+    clientes: (orgaos.data ?? []).map((o) => ({
+      id: String(o.id),
+      nome: String(o.razao_social),
+      local: [o.cidade, o.uf].filter(Boolean).join("/"),
+      cnpjs: vinc.filter((v) => v.clienteId === String(o.id)).map((v) => ({ cnpj: v.cnpj, apelido: v.apelido })),
+    })),
+    podeEditar: ehSuper,
+  });
+}
 
 /** GET /api/sada/depara?listar=1 — todos os mapas cadastrados, para a tela de
  *  manutenção. Traz quem salvou e quando, e o nome do ente quando o CNPJ já
@@ -82,6 +128,7 @@ async function listarMapas() {
       ente: porCnpj.get(String(d.cnpj_orgao)) ?? null,
       tipo: String(d.tipo),
       nome: String(d.nome),
+      principal: (d as unknown as LinhaDePara).principal === true,
       abasModo: String(d.abas_modo),
       abas: (d.abas as AbaEscolhida[] | null) ?? null,
       camposOpcionais: (d.campos_opcionais as string[] | null) ?? [],
@@ -109,6 +156,7 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   if (searchParams.get("listar")) return listarMapas();
+  if (searchParams.get("painel")) return painel(profile!.is_superadmin === true);
 
   // Chave canônica: só dígitos. Antes era `.trim()`, e o mesmo ente digitado
   // "12.345.678/0001-90" numa tela e "12345678000190" na outra virava dois
@@ -133,16 +181,16 @@ export async function GET(req: NextRequest) {
   if (error) return NextResponse.json({ erro: error.message }, { status: 500 });
 
   const nomes = (lista ?? []).map((d) => String(d.nome));
-  // Sem `nome` na query devolve o mais recente — o comportamento de quando só
-  // podia existir um mapa por ente+tipo.
-  const data = nome
-    ? (lista ?? []).find((d) => String(d.nome) === nome) ?? null
-    : (lista ?? [])[0] ?? null;
+  // Sem `nome` na query devolve o PRINCIPAL — o mesmo que a importação usa.
+  const linhas = (lista ?? []) as unknown as LinhaDePara[];
+  const data = escolherMapa(linhas, nome || null);
+  const principal = escolherMapa(linhas, null)?.nome ?? null;
 
   if (!data) {
     return NextResponse.json({
       padrao: true,
       nomes,
+      principal,
       depara: {
         cnpj_orgao: cnpj,
         tipo,
@@ -155,7 +203,7 @@ export async function GET(req: NextRequest) {
       },
     });
   }
-  return NextResponse.json({ padrao: false, nomes, depara: data });
+  return NextResponse.json({ padrao: false, nomes, principal, depara: data });
 }
 
 /** PUT /api/sada/depara — cria ou substitui o mapa do ente+tipo. */
@@ -329,6 +377,8 @@ export async function PATCH(req: NextRequest) {
     tipo?: string;
     nome?: string;
     camposOpcionais?: string[];
+    /** `true` = este passa a ser o mapa que a importação usa por padrão. */
+    principal?: boolean;
   } | null;
 
   const cnpj = somenteDigitos(body?.cnpj ?? "");
@@ -336,6 +386,20 @@ export async function PATCH(req: NextRequest) {
   const nome = (body?.nome ?? "").trim() || NOME_PADRAO;
   if (!cnpj || !TIPOS_SADA.includes(tipo as TipoSada)) {
     return NextResponse.json({ erro: "Informe cnpj e um tipo válido." }, { status: 400 });
+  }
+
+  // Trocar o principal muda com que mapa os próximos arquivos são lidos: é
+  // de superadmin, como alterar o mapa.
+  if (body?.principal === true) {
+    if (!profile!.is_superadmin) {
+      return NextResponse.json({ erro: "Só superadmin pode trocar o mapa principal." }, { status: 403 });
+    }
+    const r = await getSupabaseAdmin().rpc("sada_depara_definir_principal", {
+      p_cnpj: cnpj, p_tipo: tipo, p_nome: nome,
+    });
+    if (r.error) return NextResponse.json({ erro: r.error.message }, { status: 500 });
+    if (r.data !== true) return NextResponse.json({ erro: "Mapa não encontrado." }, { status: 404 });
+    return NextResponse.json({ ok: true, principal: nome });
   }
 
   const pedidos = Array.isArray(body?.camposOpcionais) ? body!.camposOpcionais! : [];

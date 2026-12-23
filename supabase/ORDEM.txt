@@ -68,5 +68,8 @@ sada-deb-modelo.sql
 # sada_refresh_mvs(), entao fica DEPOIS de todos os que a definem.
 sada-status-planilhas.sql
 
+# Mapa principal do DE/PARA por ente e tipo de arquivo.
+sada-depara-principal.sql
+
 # SEMPRE POR ULTIMO
 sempre: zz-permissoes.sql

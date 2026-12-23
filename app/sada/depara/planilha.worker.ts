@@ -17,6 +17,10 @@
 import * as XLSX from "xlsx";
 import { compilarMapa, valoresDistintos, type CampoValor, type Mapa } from "@/lib/sada/depara";
 import { linhaVazia, type TipoSada } from "@/lib/sada/import";
+import {
+  ateUltimaLinha, celulas, conferidorUtf8, decodificador, decodificarTexto,
+  ehPlanilhaBinaria, previaDeTexto, separador,
+} from "@/lib/sada/texto";
 
 /** Linhas por aba na montagem do mapa: cabeçalho + exemplos. */
 const LINHAS_PREVIEW = 200;
@@ -28,6 +32,9 @@ const LINHAS_PREVIEW = 200;
  * A tela diz que é amostra.
  */
 const LINHAS_VALORES = 20000;
+/** Teto de valores distintos devolvidos: acima disso a coluna mapeada não é
+ *  de tributo nem de situação, e a tela travaria desenhando a lista. */
+const LIMITE_DISTINTOS = 500;
 
 /** Só o conteúdo interessa: sem estilo, sem formatação numérica, esparso. */
 const LEITURA = {
@@ -41,6 +48,14 @@ const LEITURA = {
 export type ParaPlanilhaWorker =
   | { acao: "preview"; arquivo: ArrayBuffer }
   | {
+      /** Arquivo de TEXTO inteiro, lido em fluxo: vem o File, não os bytes. */
+      acao: "valores_texto";
+      arquivo: Blob;
+      tipo: TipoSada;
+      mapa: Mapa;
+      campo: CampoValor;
+    }
+  | {
       acao: "valores";
       arquivo: ArrayBuffer;
       tipo: TipoSada;
@@ -50,13 +65,26 @@ export type ParaPlanilhaWorker =
     };
 
 export type DoPlanilhaWorker =
-  | { tipo: "preview"; nomesAbas: string[]; abaLida: string; cabecalho: string[]; amostra: unknown[][] }
-  | { tipo: "valores"; distintos: string[]; lidas: number; limitePorAba: number }
+  | {
+      tipo: "preview"; nomesAbas: string[]; abaLida: string; cabecalho: string[]; amostra: unknown[][];
+      /** Arquivo de texto (CSV/TXT): não tem abas, e o ano vem de uma coluna. */
+      texto: boolean;
+    }
+  /** `limitePorAba` nulo = o arquivo foi lido inteiro. */
+  | { tipo: "valores"; distintos: string[]; lidas: number; limitePorAba: number | null }
   | { tipo: "erro"; mensagem: string };
 
 const avisar = (m: DoPlanilhaWorker) => (self as unknown as Worker).postMessage(m);
 
 function preview(arquivo: ArrayBuffer): DoPlanilhaWorker {
+  const bytes = new Uint8Array(arquivo);
+  if (!ehPlanilhaBinaria(bytes)) {
+    // A tela manda só o começo do arquivo: aparar na última quebra de linha
+    // evita ler uma linha pela metade e errar a codificação.
+    const { cabecalho, amostra } = previaDeTexto(decodificarTexto(ateUltimaLinha(bytes)));
+    if (cabecalho.length === 0) throw new Error("O arquivo está vazio.");
+    return { tipo: "preview", nomesAbas: [], abaLida: "", cabecalho, amostra, texto: true };
+  }
   const wb = XLSX.read(arquivo, { ...LEITURA, sheetRows: LINHAS_PREVIEW });
   const abas = wb.SheetNames.map((nome) => {
     const m = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[nome], { header: 1, raw: false });
@@ -72,6 +100,7 @@ function preview(arquivo: ArrayBuffer): DoPlanilhaWorker {
     abaLida: primeira.nome,
     cabecalho: (primeira.linhas[0] ?? []).map((c) => String(c ?? "").trim()),
     amostra: primeira.linhas.slice(1, 6),
+    texto: false,
   };
 }
 
@@ -98,9 +127,64 @@ function valores(msg: Extract<ParaPlanilhaWorker, { acao: "valores" }>): DoPlani
   };
 }
 
-self.onmessage = (e: MessageEvent<ParaPlanilhaWorker>) => {
+/**
+ * Valores distintos de um arquivo de texto INTEIRO.
+ *
+ * Em fluxo, sem montar o arquivo na memória: um CSV de prefeitura passa
+ * fácil de 100 MB. Duas passadas — a primeira só decide a codificação, que a
+ * letra acentuada pode denunciar em qualquer linha. Ler tudo é o que
+ * dispensa o "se a sigla só aparece no fim, digite à mão" da planilha.
+ */
+async function valoresDeTexto(msg: Extract<ParaPlanilhaWorker, { acao: "valores_texto" }>): Promise<DoPlanilhaWorker> {
+  const conferidor = conferidorUtf8();
+  for (const leitor = msg.arquivo.stream().getReader(); ;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    conferidor.alimentar(value);
+  }
+  const dec = decodificador(conferidor.resultado());
+
+  const vistos = new Set<string>();
+  let resto = "";
+  let sep = ";";
+  let comp: ReturnType<typeof compilarMapa> | null = null;
+  let lidas = 0;
+  const linha = (l: string) => {
+    if (l.trim() === "") return;
+    if (!comp) {
+      sep = separador(l);
+      comp = compilarMapa(msg.tipo, msg.mapa, celulas(l, sep).map((c) => c.trim()));
+      return;
+    }
+    lidas++;
+    const v = comp.aplicar(celulas(l, sep))[msg.campo];
+    if (v !== null && v !== undefined && String(v).trim() !== "") vistos.add(String(v).trim());
+  };
+  for (const leitor = msg.arquivo.stream().getReader(); ;) {
+    const { done, value } = await leitor.read();
+    const pedaco = resto + (done ? dec.decode() : dec.decode(value, { stream: true }));
+    const partes = pedaco.split(/\r?\n/);
+    resto = done ? "" : partes.pop() ?? "";
+    for (const l of partes) linha(l);
+    if (done) break;
+  }
+
+  return {
+    tipo: "valores",
+    distintos: Array.from(vistos).sort((a, b) => a.localeCompare(b, "pt-BR")).slice(0, LIMITE_DISTINTOS),
+    lidas,
+    limitePorAba: null,
+  };
+}
+
+self.onmessage = async (e: MessageEvent<ParaPlanilhaWorker>) => {
   try {
-    avisar(e.data.acao === "preview" ? preview(e.data.arquivo) : valores(e.data));
+    const m = e.data;
+    avisar(
+      m.acao === "preview" ? preview(m.arquivo)
+        : m.acao === "valores_texto" ? await valoresDeTexto(m)
+        : valores(m),
+    );
   } catch (err) {
     avisar({ tipo: "erro", mensagem: (err as Error).message || "Falha ao ler a planilha." });
   }

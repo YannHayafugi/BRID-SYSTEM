@@ -66,3 +66,63 @@ export function ehPlanilhaBinaria(bytes: Uint8Array): boolean {
   const ole = bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0;
   return zip || ole;
 }
+
+// ---------------------------------------------------------------------
+// Linhas e células de arquivo de texto. Ficam aqui, e não no leitor do
+// servidor, porque a tela de DE/PARA lê o cabeçalho do mesmo jeito no
+// navegador — duas regras de separador dariam dois cabeçalhos.
+// ---------------------------------------------------------------------
+
+/** Separador de um CSV, deduzido da primeira linha: ponto-e-vírgula é o que
+ *  sai do Excel em português, vírgula o que sai de exportação de banco. */
+export function separador(cabecalho: string): string {
+  const conta = (c: string) => cabecalho.split(c).length - 1;
+  const tab = conta("\t");
+  const ponto = conta(";");
+  const virgula = conta(",");
+  if (tab >= ponto && tab >= virgula) return "\t";
+  return ponto >= virgula ? ";" : ",";
+}
+
+/** Quebra uma linha de CSV respeitando aspas. */
+export function celulas(linha: string, sep: string): string[] {
+  const out: string[] = [];
+  let atual = "";
+  let dentro = false;
+  for (let i = 0; i < linha.length; i++) {
+    const c = linha[i];
+    if (c === '"') {
+      if (dentro && linha[i + 1] === '"') { atual += '"'; i++; }
+      else dentro = !dentro;
+    } else if (c === sep && !dentro) {
+      out.push(atual);
+      atual = "";
+    } else {
+      atual += c;
+    }
+  }
+  out.push(atual);
+  return out;
+}
+
+/**
+ * Corta os bytes na última quebra de linha. Para ler só o COMEÇO de um
+ * arquivo grande: o pedaço termina no meio de uma linha, e pode terminar no
+ * meio de uma letra acentuada — o que faria um UTF-8 legítimo parecer
+ * inválido.
+ */
+export function ateUltimaLinha(bytes: Uint8Array): Uint8Array {
+  const i = bytes.lastIndexOf(0x0a);
+  return i < 0 ? bytes : bytes.subarray(0, i + 1);
+}
+
+/** Cabeçalho e primeiras linhas de um texto já decodificado. */
+export function previaDeTexto(texto: string, linhas = 5): { cabecalho: string[]; amostra: string[][] } {
+  const todas = texto.split(/\r?\n/).filter((l) => l.trim() !== "");
+  if (todas.length === 0) return { cabecalho: [], amostra: [] };
+  const sep = separador(todas[0]);
+  return {
+    cabecalho: celulas(todas[0], sep).map((c) => c.trim()),
+    amostra: todas.slice(1, 1 + linhas).map((l) => celulas(l, sep)),
+  };
+}
