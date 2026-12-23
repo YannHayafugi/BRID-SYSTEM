@@ -25,6 +25,8 @@ sada-spec-e-envios.sql
 seed-spec-info-request-v1.sql
 sada-depara-ano-e-opcionais.sql
 sada-importacao-servidor.sql
+# Cria a tabela consulta_cnpj, que a view do arquivo seguinte consulta.
+consulta-cnpj.sql
 sada-cnpj-status.sql
 
 # Correcoes sobre o que ja existe

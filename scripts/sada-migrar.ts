@@ -49,9 +49,12 @@ const ORDEM = readFileSync(join(PASTA, "ORDEM.txt"), "utf8")
  * do fim não virar ruído que todo mundo aprende a ignorar.
  */
 const FORA = new Map([
-  ["migracao-sada-clientes-e-qualidade.sql", "já incorporado ao sada-schema.sql"],
-  ["migracao-sada-cnpj-e-mapas.sql", "já incorporado ao sada-schema.sql"],
-  ["consulta-cnpj.sql", "consulta avulsa, não é migração"],
+  // Os dois abaixo foram LIDOS antes de ficarem de fora: o cabeçalho de cada
+  // um diz "rode UMA VEZ em banco que já tem dados; bancos criados do zero já
+  // nascem com esta estrutura". A primeira versão desta lista classificou
+  // arquivo pelo nome, e errou dois — os que criavam tabela.
+  ["migracao-sada-clientes-e-qualidade.sql", "migração única para banco que já tinha dados"],
+  ["migracao-sada-cnpj-e-mapas.sql", "migração única para banco que já tinha dados"],
 ]);
 
 /** Endereço sem a senha, para poder aparecer na tela e no log. */
