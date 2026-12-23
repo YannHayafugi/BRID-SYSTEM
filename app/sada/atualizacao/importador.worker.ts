@@ -29,6 +29,7 @@ import {
   linhaVazia,
   type RelatorioQualidade,
   type TipoSada,
+  identidadeDaLinha,
 } from "@/lib/sada/import";
 import {
   compilarMapa,
@@ -93,6 +94,7 @@ function traduzir(aba: AbaLida, linha: unknown[]): Record<string, unknown> {
   // Em "ano_na_coluna" o ano ja veio do mapa, linha a linha: sobrescrever aqui
   // era justamente o que obrigava todo arquivo a ser organizado por ano.
   if (aba.ano !== null) reg.ano = aba.ano;
+  reg.linha_hash = identidadeDaLinha(linha);
   return reg;
 }
 

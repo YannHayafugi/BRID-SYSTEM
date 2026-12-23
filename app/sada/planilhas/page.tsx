@@ -375,7 +375,7 @@ function Voltar({ alvo, todas, onFechar, onFeito }: PropsDeAcao & { todas: Envia
 }
 
 function Repetidas({ alvo, onFechar, onFeito }: PropsDeAcao) {
-  const [achado, setAchado] = useState<{ linhas: number; valor: number } | null>(null);
+  const [achado, setAchado] = useState<{ linhas: number; valor: number; semIdentidade: boolean } | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
 
@@ -408,14 +408,29 @@ function Repetidas({ alvo, onFechar, onFeito }: PropsDeAcao) {
     <Modal titulo="Linhas repetidas" onFechar={onFechar}>
       <p><strong>{alvo.cliente ?? mascaraCnpj(alvo.cnpjOrgao)}</strong><br />{descrever(alvo)}</p>
       {achado === null && !erro && <p className="vazio">Procurando linhas repetidas… em planilha grande leva até alguns minutos.</p>}
-      {achado && achado.linhas === 0 && (
-        <p>Nenhuma linha desta planilha é igual a outra em todas as colunas.</p>
+      {achado?.semIdentidade && (
+        <>
+          <p>
+            Não dá para dizer quais linhas desta planilha são repetidas: ela foi importada antes de o
+            sistema guardar a identidade de cada linha do arquivo.
+          </p>
+          <p>
+            O banco guarda menos colunas do que o arquivo traz, então linhas diferentes no arquivo (parcelas
+            do mesmo lançamento, por exemplo) ficam iguais depois de gravadas. Remover por aí apagaria
+            lançamento legítimo. Para tirar as repetidas, reenvie o arquivo em{" "}
+            <Link href="/sada/atualizacao">Atualização da dívida</Link> com a opção{" "}
+            <strong>Importar sem as linhas repetidas</strong> marcada.
+          </p>
+        </>
       )}
-      {achado && achado.linhas > 0 && (
+      {achado && !achado.semIdentidade && achado.linhas === 0 && (
+        <p>Nenhuma linha desta planilha é igual a outra em todas as colunas do arquivo.</p>
+      )}
+      {achado && !achado.semIdentidade && achado.linhas > 0 && (
         <>
           <p>
             <strong>{inteiro(achado.linhas)}</strong> linha(s) são cópia de outra em <strong>todas</strong> as
-            colunas, somando <strong>{reais(achado.valor)}</strong> a mais.
+            colunas do arquivo, somando <strong>{reais(achado.valor)}</strong> a mais.
           </p>
           <ul style={{ margin: "0 0 12px 18px" }}>
             <li>Remover deixa <strong>uma</strong> cópia de cada e apaga as demais.</li>
@@ -430,9 +445,9 @@ function Repetidas({ alvo, onFechar, onFeito }: PropsDeAcao) {
       {erro && <p className="erro-texto" role="alert">{erro}</p>}
       <div className="actions">
         <button className="btn secondary" onClick={onFechar} disabled={enviando}>
-          {achado && achado.linhas === 0 ? "Fechar" : "Cancelar"}
+          {achado && (achado.semIdentidade || achado.linhas === 0) ? "Fechar" : "Cancelar"}
         </button>
-        {achado && achado.linhas > 0 && (
+        {achado && !achado.semIdentidade && achado.linhas > 0 && (
           <button className="btn perigo" onClick={() => void remover()} disabled={enviando}>
             {enviando ? "Removendo…" : `Remover ${inteiro(achado.linhas)} repetida(s)`}
           </button>

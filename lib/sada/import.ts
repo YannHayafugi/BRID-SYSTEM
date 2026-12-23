@@ -334,15 +334,40 @@ const MAX_EXEMPLOS = 5;
  * Colisão marcaria uma linha boa como duplicada, mas a chance com 500 mil
  * linhas em 2^53 é da ordem de 1 em 100 mil — e o achado é aviso, não bloqueio.
  */
-function hash53(s: string): number {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
+function hash53(s: string, semente = 0): number {
+  let h1 = 0x811c9dc5 ^ semente;
+  let h2 = 0x01000193 ^ semente;
   for (let i = 0; i < s.length; i++) {
     const c = s.charCodeAt(i);
     h1 = Math.imul(h1 ^ c, 0x01000193);
     h2 = Math.imul(h2 ^ c, 0x85ebca6b);
   }
   return (h1 >>> 0) * 2097152 + (h2 >>> 11);
+}
+
+/**
+ * Identidade de uma linha do ARQUIVO: todas as células como vieram, e não só
+ * as que o DE/PARA aproveita.
+ *
+ * É o que define "linha repetida". Comparar pelo que foi gravado não serve:
+ * o banco guarda menos colunas do que o arquivo traz, e doze parcelas do
+ * mesmo lançamento — diferentes só no vencimento, que não é gravado — ficam
+ * iguais depois de importadas. Remover por aí apagaria lançamento legítimo.
+ *
+ * Dois hashes de 53 bits com sementes diferentes (106 bits): aqui a colisão
+ * custaria apagar uma linha boa, e 53 bits sozinhos não bastam para milhões
+ * de linhas. Espaço nas pontas da célula não conta como diferença.
+ */
+export function identidadeDaLinha(linha: unknown[]): string {
+  let s = "";
+  for (let i = 0; i < linha.length; i++) {
+    const v = linha[i];
+    s += (v === null || v === undefined ? "" : v instanceof Date ? v.toISOString() : String(v).trim()) + "\u0001";
+  }
+  // Colunas vazias no fim não mudam a linha: o leitor de planilha às vezes as
+  // traz e às vezes não.
+  s = s.replace(/\u0001+$/, "");
+  return hash53(s).toString(36) + "." + hash53(s, 0x9e3779b9).toString(36);
 }
 
 /** Problemas estruturais detectados na compilação do DE/PARA. */
@@ -442,6 +467,8 @@ export function analisarQualidade(
 
       // Linha inteira repetida: sempre suspeito, em qualquer tipo de planilha.
       // `reg` já traz ano e cnpj_orgao, então a comparação é naturalmente por ano.
+      // Traz também `linha_hash`, a identidade da linha original: duas linhas
+      // que só diferem numa coluna que o DE/PARA não aproveita NÃO são repetidas.
       const hLinha = hash53(JSON.stringify(reg));
       if (linhasVistas.has(hLinha)) {
         registrar(

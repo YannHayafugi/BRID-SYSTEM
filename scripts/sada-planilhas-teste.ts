@@ -8,6 +8,7 @@ import {
   acoesDaPlanilha, anterioresDe, cobremOsMesmosAnos, faixaDeAnos, sairiamDeUso,
   situacaoDaPlanilha, type Importacao,
 } from "../lib/sada/planilhas";
+import { identidadeDaLinha } from "../lib/sada/import";
 
 let falhas = 0;
 function conferir(nome: string, obtido: unknown, esperado: unknown) {
@@ -76,5 +77,29 @@ conferir("faixa de um ano", faixaDeAnos(l(1)), "2016");
 conferir("faixa de vários", faixaDeAnos(l(1, { anoInicio: 2000, anoFim: 2017 })), "2000–2017");
 conferir("sem faixa", faixaDeAnos(l(1, { anoInicio: null, anoFim: null })), "—");
 
+// ------------------------------------------------------------- linha repetida = igual NO ARQUIVO
+// O caso que motivou a regra: parcelas do mesmo lançamento diferem só no
+// vencimento, que o tipo Lançamentos não grava. No banco ficam iguais; no
+// arquivo não são, e não podem ser tratadas como repetidas.
+const parcela = (venc: string) => ["284537", "250383", "01/01/2016", "253.37", venc, "834547", "ISS"];
+conferir("parcelas com vencimentos diferentes NÃO são a mesma linha",
+  identidadeDaLinha(parcela("26/01/2016")) === identidadeDaLinha(parcela("26/02/2016")), false);
+conferir("linha igual em todas as colunas é a mesma",
+  identidadeDaLinha(parcela("26/01/2016")), identidadeDaLinha(parcela("26/01/2016")));
+conferir("espaço nas pontas não faz diferença",
+  identidadeDaLinha(["a", " 10 ", null]), identidadeDaLinha(["a", "10", ""]));
+conferir("coluna vazia sobrando no fim não faz diferença",
+  identidadeDaLinha(["a", "10"]), identidadeDaLinha(["a", "10", null, undefined, ""]));
+conferir("coluna vazia NO MEIO faz diferença",
+  identidadeDaLinha(["a", "", "10"]) === identidadeDaLinha(["a", "10"]), false);
+conferir("célula 'a|b' não se confunde com duas células 'a' e 'b'",
+  identidadeDaLinha(["a", "b"]) === identidadeDaLinha(["ab"]), false);
+conferir("número e o mesmo número em texto: mesma linha", identidadeDaLinha([10, "x"]), identidadeDaLinha(["10", "x"]));
+conferir("datas iguais", identidadeDaLinha([new Date("2016-01-26T00:00:00Z")]), identidadeDaLinha([new Date("2016-01-26T00:00:00Z")]));
+// Sem colisão numa amostra grande de linhas quase iguais (só o último dígito muda).
+const vistas = new Set<string>();
+for (let i = 0; i < 200_000; i++) vistas.add(identidadeDaLinha(["284537", "ISS", "253.37", String(i)]));
+conferir("200 mil linhas diferentes, 200 mil identidades", vistas.size, 200_000);
+
 if (falhas > 0) { console.error(`\n${falhas} divergência(s).`); process.exit(1); }
-console.log("OK — situação, anos em comum, volta ao uso, anteriores e ações por situação conferem.");
+console.log("OK — situação, anos em comum, volta ao uso, anteriores, ações e identidade da linha conferem.");

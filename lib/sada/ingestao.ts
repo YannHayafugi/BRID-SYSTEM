@@ -31,6 +31,7 @@ import { from as copyFrom } from "pg-copy-streams";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import {
   analisarQualidade,
+  identidadeDaLinha,
   REGRAS_QUALIDADE,
   ROTULO_TIPO,
   linhaVazia,
@@ -146,6 +147,7 @@ export async function lerArquivo(
     sanearDatas(reg);
     reg.cnpj_orgao = cnpj;
     if (anoDaAba !== null) reg.ano = anoDaAba;
+    reg.linha_hash = identidadeDaLinha(linha);
     return reg;
   };
 
@@ -319,21 +321,21 @@ const COLUNAS: Record<TipoSada, string[]> = {
     "importacao_id", "cnpj_orgao", "ano", "sequencia", "sigla", "inscricao", "cnpj_cpf",
     "descricao", "fase", "dia_venc", "mes_venc", "ano_venc",
     "dia_lancto", "mes_lancto", "ano_lancto",
-    "valor", "atualizacao", "juros", "multa", "total",
+    "valor", "atualizacao", "juros", "multa", "total", "linha_hash",
   ],
   lancamentos: [
     "importacao_id", "cnpj_orgao", "ano", "sequencia", "sigla", "inscricao", "cnpj_cpf",
-    "descricao", "fase", "dia_lancto", "mes_lancto", "exercicio", "valor",
+    "descricao", "fase", "dia_lancto", "mes_lancto", "exercicio", "valor", "linha_hash",
   ],
   recebimentos: [
     "importacao_id", "cnpj_orgao", "ano", "sequencia", "sigla", "inscricao", "cnpj_cpf",
     "descricao", "fase", "data_contrato", "dia_venc", "mes_venc", "ano_venc", "valor", "vlam", "vljm",
-    "vlmm", "vldesc", "vlel", "totaldam", "mes_arrec", "ano_arrec",
+    "vlmm", "vldesc", "vlel", "totaldam", "mes_arrec", "ano_arrec", "linha_hash",
   ],
   recebimentos_da: [
     "importacao_id", "cnpj_orgao", "ano", "sequencia", "sigla", "inscricao", "cnpj_cpf",
     "descricao", "fase", "data_contrato", "dia_venc", "mes_venc", "ano_venc", "valor", "vlam", "vljm",
-    "vlmm", "vldesc", "vlel", "totaldam", "mes_arrec", "ano_arrec",
+    "vlmm", "vldesc", "vlel", "totaldam", "mes_arrec", "ano_arrec", "linha_hash",
   ],
 };
 

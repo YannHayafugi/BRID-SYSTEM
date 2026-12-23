@@ -1,5 +1,5 @@
 -- =====================================================================
--- Planilhas enviadas: retirar de uso, voltar a usar e remover repetidas.
+-- Planilhas enviadas: retirar de uso e voltar a usar.
 --
 -- Até aqui uma importação só saía de cena quando outra a substituía. Não
 -- havia como tirar do ar uma planilha enviada por engano, nem como limpar
@@ -13,6 +13,8 @@
 --
 -- Retirar NÃO apaga: as linhas ficam e a planilha pode voltar. Apagar de
 -- vez é outra operação, só sobre o que já não está em uso.
+--
+-- As linhas repetidas ficam em sada-planilhas-repetidas.sql.
 --
 -- Reaplicável.
 -- =====================================================================
@@ -130,82 +132,8 @@ begin
 end;
 $$;
 
--- ---------------------------------------------------------------------
--- Linhas repetidas de uma planilha: iguais a outra em TODAS as colunas de
--- dado. Fica sempre uma cópia (a primeira gravada).
---
--- A lista de colunas vem do catálogo, e não escrita aqui: coluna nova na
--- tabela entra na comparação sozinha. Esquecê-la faria duas linhas
--- diferentes só nela parecerem repetidas — e uma seria apagada.
--- Ficam de fora só `id` e `created_at`, que não vêm do arquivo.
---
--- p_remover = false só conta. Devolve quantas e quanto somam.
--- ---------------------------------------------------------------------
-create or replace function public.sada_planilha_duplicadas(p_id bigint, p_remover boolean default false)
-returns jsonb
-language plpgsql
-as $$
-declare
-  v_tipo   text;
-  v_tabela text;
-  v_valor  text;
-  v_cols   text;
-  v_linhas bigint;
-  v_soma   numeric;
-begin
-  select tipo into v_tipo from public.sada_importacoes where id = p_id for update;
-  if v_tipo is null then raise exception 'Planilha não encontrada.'; end if;
-
-  v_tabela := 'sada_' || v_tipo;
-  v_valor  := case when v_tipo in ('recebimentos', 'recebimentos_da') then 'totaldam' else 'valor' end;
-
-  select string_agg(quote_ident(column_name), ', ' order by ordinal_position)
-    into v_cols
-    from information_schema.columns
-   where table_schema = 'public' and table_name = v_tabela
-     and column_name not in ('id', 'created_at')
-     and is_generated = 'NEVER';
-  if v_cols is null then raise exception 'Tabela % não encontrada.', v_tabela; end if;
-
-  if p_remover then
-    execute format($q$
-      with repetidas as (
-        select id, %1$I as v,
-               row_number() over (partition by %2$s order by id) as n
-          from public.%3$I
-         where importacao_id = $1),
-      apagadas as (
-        delete from public.%3$I t using repetidas r
-         where t.id = r.id and r.n > 1
-        returning r.v)
-      select count(*), coalesce(sum(v), 0) from apagadas
-    $q$, v_valor, v_cols, v_tabela) into v_linhas, v_soma using p_id;
-
-    if v_linhas > 0 then
-      update public.sada_importacoes
-         set linhas_importadas    = greatest(0, linhas_importadas - v_linhas),
-             duplicadas_removidas = duplicadas_removidas + v_linhas
-       where id = p_id;
-    end if;
-  else
-    execute format($q$
-      select count(*), coalesce(sum(v), 0) from (
-        select %1$I as v,
-               row_number() over (partition by %2$s order by id) as n
-          from public.%3$I
-         where importacao_id = $1) r
-       where n > 1
-    $q$, v_valor, v_cols, v_tabela) into v_linhas, v_soma using p_id;
-  end if;
-
-  return jsonb_build_object('linhas', v_linhas, 'valor', v_soma);
-end;
-$$;
-
 -- Só o servidor chama: as rotas conferem quem é o usuário antes.
 revoke execute on function public.sada_planilha_restaurar(bigint)              from public, anon, authenticated;
 revoke execute on function public.sada_planilha_retirar(bigint, uuid, bigint)  from public, anon, authenticated;
-revoke execute on function public.sada_planilha_duplicadas(bigint, boolean)    from public, anon, authenticated;
 grant  execute on function public.sada_planilha_restaurar(bigint)              to service_role;
 grant  execute on function public.sada_planilha_retirar(bigint, uuid, bigint)  to service_role;
-grant  execute on function public.sada_planilha_duplicadas(bigint, boolean)    to service_role;
