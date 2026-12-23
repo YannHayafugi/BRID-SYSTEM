@@ -1280,3 +1280,14 @@ button.link:disabled { opacity: .5; cursor: default; }
 .enviadas-situacao.nao_concluida { background: #8a5d0c; }
 .enviadas-escolha { display: grid; gap: 8px; margin: 12px 0; }
 .enviadas-escolha label { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
+
+/* ---------- SADA · Fórmulas ---------- */
+.formula-regra { display: grid; gap: 6px; margin: 0 0 4px; padding-left: 20px; font-size: 14px; }
+.formula-form { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin: 12px 0; }
+.formula-form .field { margin: 0; flex: 1 1 150px; }
+.formula-form .field.curto { flex: 0 1 120px; }
+.formula-form .field.largo { flex: 2 1 240px; }
+.formula-exemplo { background: var(--track); border-radius: 8px; padding: 10px 14px; font-size: 13.5px; margin: 8px 0 0; }
+.formula-exemplo strong { white-space: nowrap; }
+.enviadas tfoot td { font-weight: 700; border-top: 2px solid var(--track); border-bottom: 0; }
+.enviadas td.menos { color: #b23c3c; }

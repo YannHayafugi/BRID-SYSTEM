@@ -141,6 +141,8 @@ create table if not exists public.gp_processos (
   arquivos jsonb not null default '{}'::jsonb,
   tr_nome text,
   cadastro_tr_id uuid references public.gp_cadastros_tr (id),
+  proposta_aprovada boolean not null default false,
+  historico_etapas jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

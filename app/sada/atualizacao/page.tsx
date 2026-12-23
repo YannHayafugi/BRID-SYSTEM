@@ -831,7 +831,7 @@ export default function AtualizacaoDivida() {
           <span>
             Importar sem as linhas repetidas
             <small>
-              Repetida é a linha igual a outra em <strong>todas</strong> as colunas, no mesmo ano. Fica uma
+              Repetida é a linha igual a outra em <strong>todas</strong> as colunas do arquivo, no mesmo ano. Fica uma
               cópia; as demais não entram. Desmarcado, o arquivo entra como veio e a verificação só avisa.
               Dá para remover depois, em <Link href="/sada/planilhas">Planilhas enviadas</Link>.
             </small>

@@ -25,6 +25,8 @@ recriar-schema.sql
 
 # Esqueleto (traz o que mudou depois que o arquivo de partida foi gerado)
 schema-unificado.sql
+# Colunas de gp_processos que o codigo usa e o esqueleto nao trazia.
+gp-processos-colunas.sql
 gp-profiles-superadmin.sql
 sada-schema.sql
 rls-gp-politicas.sql
@@ -71,6 +73,8 @@ sada-status-planilhas.sql
 # Mapa principal do DE/PARA por ente e tipo de arquivo.
 sada-depara-principal.sql
 sada-planilhas-enviadas.sql
+sada-planilhas-repetidas.sql
+sada-formulas.sql
 
 # SEMPRE POR ULTIMO
 sempre: zz-permissoes.sql

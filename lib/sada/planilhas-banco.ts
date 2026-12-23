@@ -13,6 +13,7 @@ type Funcao =
   | "sada_planilha_retirar"
   | "sada_planilha_restaurar"
   | "sada_planilha_duplicadas"
+  | "sada_formula_desconto_resumo"
   | "sada_refresh_mvs";
 
 const QUINZE_MINUTOS = 15 * 60 * 1000;
@@ -50,14 +51,25 @@ export async function atualizarPaineis(): Promise<string | null> {
   }
 }
 
-export interface Repetidas { linhas: number; valor: number }
+export interface Repetidas {
+  linhas: number;
+  valor: number;
+  /**
+   * A planilha foi importada antes de o sistema guardar a identidade de cada
+   * linha do arquivo: não há como saber quais são cópia. Nada é removido.
+   */
+  semIdentidade: boolean;
+}
 
-/** Conta ou remove as linhas repetidas de uma importação. */
+/**
+ * Conta ou remove as linhas repetidas de uma importação — iguais a outra em
+ * todas as colunas DO ARQUIVO, e não só nas que o banco guarda.
+ */
 export async function repetidasDaPlanilha(id: number, remover: boolean): Promise<Repetidas> {
-  const r = await chamarFuncao<{ linhas: number | string; valor: number | string }>(
+  const r = await chamarFuncao<{ linhas: number | string | null; valor: number | string | null; sem_identidade?: boolean }>(
     "sada_planilha_duplicadas", { p_id: id, p_remover: remover },
   );
-  return { linhas: Number(r?.linhas ?? 0), valor: Number(r?.valor ?? 0) };
+  return { linhas: Number(r?.linhas ?? 0), valor: Number(r?.valor ?? 0), semIdentidade: r?.sem_identidade === true };
 }
 
 /** Apaga de vez uma importação e, por cascata, as linhas dela. */
