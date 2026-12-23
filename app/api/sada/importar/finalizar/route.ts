@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProfileAtual } from "@/lib/supabase/route";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
+import { repetidasDaPlanilha } from "@/lib/sada/planilhas-banco";
 
 export const runtime = "nodejs";
 
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ erro: "Sem acesso ao SADA." }, { status: 403 });
   }
 
-  const { importacaoId, total, anoInicio, anoFim, cancelar } = (await req.json()) || {};
+  const { importacaoId, total, anoInicio, anoFim, cancelar, semRepetidas } = (await req.json()) || {};
   if (!importacaoId) return NextResponse.json({ erro: "importacaoId ausente." }, { status: 400 });
 
   const sb = getSupabaseAdmin();
@@ -60,9 +61,26 @@ export async function POST(req: NextRequest) {
   const ini = Number.isInteger(anoInicio) ? Number(anoInicio) : null;
   const fim = Number.isInteger(anoFim) ? Number(anoFim) : null;
 
+  // Repetidas saem ANTES de o lote valer: nenhum painel chega a ver a soma
+  // em dobro. Falhar aqui devolve erro, e a tela desfaz o lote.
+  let repetidasRemovidas = 0;
+  if (semRepetidas === true) {
+    try {
+      repetidasRemovidas = (await repetidasDaPlanilha(Number(importacaoId), true)).linhas;
+    } catch (e) {
+      return NextResponse.json(
+        { erro: `Não foi possível remover as linhas repetidas: ${(e as Error).message}` },
+        { status: 500 },
+      );
+    }
+  }
+
   const upd = await sb
     .from("sada_importacoes")
-    .update({ linhas_importadas: total ?? 0, ano_inicio: ini, ano_fim: fim, vigente: true })
+    .update({
+      linhas_importadas: Math.max(0, Number(total ?? 0) - repetidasRemovidas),
+      ano_inicio: ini, ano_fim: fim, vigente: true,
+    })
     .eq("id", importacaoId);
   if (upd.error) return NextResponse.json({ erro: upd.error.message }, { status: 500 });
 
@@ -85,7 +103,7 @@ export async function POST(req: NextRequest) {
   if (apo.error) return NextResponse.json({ erro: apo.error.message }, { status: 500 });
 
   const rf = await sb.rpc("sada_refresh_mvs");
-  if (rf.error) return NextResponse.json({ ok: true, avisoRefresh: rf.error.message });
+  if (rf.error) return NextResponse.json({ ok: true, repetidasRemovidas, avisoRefresh: rf.error.message });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, repetidasRemovidas });
 }

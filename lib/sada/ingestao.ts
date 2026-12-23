@@ -22,6 +22,7 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { celulas, conferidorUtf8, decodificador, separador } from "./texto";
 import { escolherMapa, mapasDoEnte, mensagemSemDePara } from "./depara-banco";
+import { repetidasDaPlanilha } from "./planilhas-banco";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ExcelJS from "exceljs";
@@ -465,6 +466,8 @@ export interface ResultadoImportacao {
   via: "copy" | "api";
   /** Nada foi publicado: bloqueio de qualidade ou cancelamento. */
   descartado: boolean;
+  /** Linhas repetidas retiradas antes de publicar (quando pedido). */
+  repetidasRemovidas?: number;
   motivo?: string;
 }
 
@@ -488,6 +491,8 @@ export async function importarArquivo(opcoes: {
   /** Consultado a cada bloco; true interrompe sem publicar nada. */
   cancelado?: () => boolean | Promise<boolean>;
   aoAbrirLote?: (importacaoId: number, via: "copy" | "api") => void | Promise<void>;
+  /** Publica sem as linhas iguais a outra em todas as colunas. */
+  semRepetidas?: boolean;
 }): Promise<ResultadoImportacao> {
   const { caminho, nomeArquivo, cnpj, tipo, cfg } = opcoes;
   const sb = getSupabaseAdmin();
@@ -506,7 +511,7 @@ export async function importarArquivo(opcoes: {
   let interrompido = false;
 
   try {
-    const { linhas, anos, relatorio } = await lerArquivo(
+    const { linhas: lidas, anos, relatorio } = await lerArquivo(
       caminho,
       nomeArquivo,
       tipo,
@@ -524,6 +529,7 @@ export async function importarArquivo(opcoes: {
     );
 
     await gravador.encerrar();
+    let linhas = lidas;
 
     if (interrompido) {
       await sb.from("sada_importacoes").delete().eq("id", importacaoId);
@@ -553,6 +559,15 @@ export async function importarArquivo(opcoes: {
         descartado: true,
         motivo: "A planilha tem dados que impedem a importação. Nada foi alterado.",
       };
+    }
+
+    // Repetidas saem ANTES de o lote valer. Erro aqui cai no `catch`, que
+    // apaga o lote: melhor nada publicado do que publicado com soma em dobro
+    // quando se pediu o contrário.
+    let repetidasRemovidas = 0;
+    if (opcoes.semRepetidas) {
+      repetidasRemovidas = (await repetidasDaPlanilha(importacaoId, true)).linhas;
+      linhas -= repetidasRemovidas;
     }
 
     const anoInicio = anos.length ? anos[0] : null;
@@ -591,7 +606,7 @@ export async function importarArquivo(opcoes: {
       console.error("[sada] refresh das materializadas falhou depois da importação:", refresh.error.message);
     }
 
-    return { importacaoId, linhas, anos, relatorio, via: gravador.via, descartado: false };
+    return { importacaoId, linhas, anos, relatorio, via: gravador.via, descartado: false, repetidasRemovidas };
   } catch (e) {
     await gravador.encerrar().catch(() => {});
     await sb.from("sada_importacoes").delete().eq("id", importacaoId);
