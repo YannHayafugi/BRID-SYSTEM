@@ -20,7 +20,8 @@
 
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { conferidorUtf8, decodificador } from "./texto";
+import { celulas, conferidorUtf8, decodificador, separador } from "./texto";
+import { escolherMapa, mapasDoEnte, mensagemSemDePara } from "./depara-banco";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ExcelJS from "exceljs";
@@ -30,6 +31,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/server";
 import {
   analisarQualidade,
   REGRAS_QUALIDADE,
+  ROTULO_TIPO,
   linhaVazia,
   TABELA_SADA,
   type RelatorioQualidade,
@@ -74,37 +76,6 @@ const TEXTO = /\.(csv|txt|tsv)$/i;
 
 type AoBloco = (linhas: Record<string, unknown>[]) => Promise<void>;
 
-/** Separador de um CSV, deduzido da primeira linha: ponto-e-vírgula é o que
- *  sai do Excel em português, vírgula o que sai de exportação de banco. */
-function separador(cabecalho: string): string {
-  const conta = (c: string) => cabecalho.split(c).length - 1;
-  const tab = conta("\t");
-  const ponto = conta(";");
-  const virgula = conta(",");
-  if (tab >= ponto && tab >= virgula) return "\t";
-  return ponto >= virgula ? ";" : ",";
-}
-
-/** Quebra uma linha de CSV respeitando aspas. */
-function celulas(linha: string, sep: string): string[] {
-  const out: string[] = [];
-  let atual = "";
-  let dentro = false;
-  for (let i = 0; i < linha.length; i++) {
-    const c = linha[i];
-    if (c === '"') {
-      if (dentro && linha[i + 1] === '"') { atual += '"'; i++; }
-      else dentro = !dentro;
-    } else if (c === sep && !dentro) {
-      out.push(atual);
-      atual = "";
-    } else {
-      atual += c;
-    }
-  }
-  out.push(atual);
-  return out;
-}
 
 interface ResultadoLeitura {
   linhas: number;
@@ -465,17 +436,11 @@ export async function configDePara(
   mapaNome: string | null,
 ): Promise<ConfigIngestao> {
   const sb = getSupabaseAdmin();
-  let q = sb
-    .from("sada_depara")
-    .select("mapa, abas_modo, abas, campos_opcionais")
-    .eq("cnpj_orgao", cnpj)
-    .eq("tipo", tipo)
-    .order("updated_at", { ascending: false })
-    .limit(1);
-  if (mapaNome) q = q.eq("nome", mapaNome);
-
-  const { data } = await q;
-  const linha = (data ?? [])[0];
+  // O de nome pedido, ou o PRINCIPAL do ente. Sem mapa não há leitura: o
+  // layout posicional de antes lia qualquer planilha sem reclamar, com os
+  // dados nas colunas erradas quando o layout não era o histórico.
+  const linha = escolherMapa(await mapasDoEnte(sb, cnpj, tipo), mapaNome);
+  if (!linha) throw new Error(mensagemSemDePara(ROTULO_TIPO[tipo], mapaNome));
 
   const { data: pares } = await sb
     .from("sada_depara_valor")
@@ -483,11 +448,10 @@ export async function configDePara(
     .eq("cnpj_orgao", cnpj);
 
   return {
-    // Sem cadastro vale o layout posicional histórico, como na tela.
-    mapa: (linha?.mapa as Mapa) ?? MAPA_PADRAO[tipo],
-    abasModo: (linha?.abas_modo as AbasModo) ?? "ano_no_nome",
-    abas: (linha?.abas as AbaEscolhida[] | null) ?? null,
-    opcionais: (linha?.campos_opcionais as string[] | null) ?? [],
+    mapa: (linha.mapa as Mapa) ?? {},
+    abasModo: (linha.abas_modo as AbasModo) ?? "ano_no_nome",
+    abas: linha.abas ?? null,
+    opcionais: linha.campos_opcionais ?? [],
     pares: ((pares ?? []) as { campo: string; valor_origem: string; valor_canonico: string }[])
       .filter((p) => p.campo === "sigla" || p.campo === "fase") as ConfigIngestao["pares"],
   };

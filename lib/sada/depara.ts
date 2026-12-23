@@ -233,7 +233,8 @@ const CHAVE: CampoDestino = {
   rotulo: "Sequência (chave que liga as tabelas)",
   tipo: "int",
   recomendado: true,
-  sinonimos: ["sequencia", "seq", "nrsequencia", "numsequencia", "idtitulo", "codigo", "nrtitulo"],
+  sinonimos: ["sequencia", "seq", "nrsequencia", "numsequencia", "idtitulo", "codigo", "nrtitulo",
+    "codlancamento", "codigolancamento", "nrlancamento", "numlancamento", "idlancamento"],
 };
 
 const IDENTIFICACAO: CampoDestino[] = [
@@ -881,6 +882,9 @@ export function sugerirMapa(
   tipo: TipoSada,
   cabecalho: unknown[],
   abasModo: AbasModo = "ano_no_nome",
+  /** Primeiras linhas do arquivo, na ordem do cabeçalho. Quando vêm, o
+   *  CONTEÚDO desempata o que o nome da coluna não decide. */
+  amostra: unknown[][] = [],
 ): Mapa {
   const campos = camposDoTipo(tipo, abasModo);
   const colunas = cabecalho.map((c, i) => ({ i, bruto: String(c ?? "").trim(), norm: normalizar(c) }))
@@ -888,10 +892,27 @@ export function sugerirMapa(
   const usadas = new Set<number>();
   const mapa: Mapa = {};
 
+  /**
+   * Uma coluna chamada "documento" pode ser o CPF/CNPJ ou um código interno
+   * do cadastro do ente. Pelo nome não dá para saber; pelo conteúdo, dá: CPF
+   * e CNPJ têm 11 e 14 dígitos (9 a 14 contando zero à esquerda perdido em
+   * coluna numérica). Sem amostra, não há o que conferir e a coluna passa.
+   */
+  const serveAoCampo = (campo: string, i: number) => {
+    if (campo !== "cnpj_cpf") return true;
+    const vals = amostra.map((l) => String(l?.[i] ?? "").trim()).filter((v) => v !== "");
+    if (vals.length === 0) return true;
+    const doc = vals.filter((v) => {
+      const d = v.replace(/\D/g, "");
+      return d.length >= 9 && d.length <= 14;
+    }).length;
+    return doc * 2 >= vals.length;
+  };
+
   // 1) sinônimo exato
   for (const def of campos) {
     const alvo = new Set([normalizar(def.campo), ...def.sinonimos.map(normalizar)]);
-    const achou = colunas.find((c) => !usadas.has(c.i) && alvo.has(c.norm));
+    const achou = colunas.find((c) => !usadas.has(c.i) && alvo.has(c.norm) && serveAoCampo(def.campo, c.i));
     if (achou) {
       mapa[def.campo] = { origem: achou.bruto };
       usadas.add(achou.i);
@@ -938,7 +959,7 @@ export function sugerirMapa(
     const alvos = [normalizar(def.campo), ...def.sinonimos.map(normalizar)];
     let melhor: { i: number; bruto: string; score: number } | null = null;
     for (const c of colunas) {
-      if (usadas.has(c.i)) continue;
+      if (usadas.has(c.i) || !serveAoCampo(def.campo, c.i)) continue;
       const score = Math.max(...alvos.map((a) => similaridade(a, c.norm)));
       if (score >= LIMIAR && (!melhor || score > melhor.score)) {
         melhor = { i: c.i, bruto: c.bruto, score };
@@ -948,6 +969,14 @@ export function sugerirMapa(
       mapa[def.campo] = { origem: melhor.bruto };
       usadas.add(melhor.i);
     }
+  }
+
+  // 4) arquivo sem sigla curta: o nome do tributo está na descrição. A mesma
+  //    coluna alimenta os dois campos, e o DE/PARA de valores reduz o texto
+  //    longo à sigla. Melhor que deixar o campo obrigatório sem origem.
+  const desc = mapa.descricao;
+  if (!mapa.sigla && campos.some((c) => c.campo === "sigla") && desc && !ehCascata(desc) && !ehConstante(desc)) {
+    mapa.sigla = { origem: desc.origem };
   }
 
   return mapa;

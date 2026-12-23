@@ -58,6 +58,7 @@ jobs:
           npm run sada:teste-depara
           npm run sada:teste-previsao
           npm run sada:teste-leitura
+          npm run sada:teste-depara-painel
 
       - uses: docker/setup-buildx-action@v3
 

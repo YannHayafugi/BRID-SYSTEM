@@ -1222,3 +1222,40 @@ textarea {
 .status-campos { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--cinza); }
 .status-vinculo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
 .status-vinculo select { max-width: 320px; }
+
+/* ---------- DE/PARA: o ente e os quatro arquivos ---------- */
+.depara-painel { display: grid; gap: 12px; }
+.depara-ente-topo { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+.depara-cartoes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.depara-cartao {
+  display: flex; flex-direction: column; gap: 6px; padding: 12px;
+  border: 1px solid var(--borda); border-left: 4px solid var(--borda); border-radius: 8px; background: var(--bg-suave);
+}
+.depara-cartao.pronto     { border-left-color: #1f7a3d; }
+.depara-cartao.incompleto { border-left-color: #b57d18; }
+.depara-cartao.sem_mapa   { border-left-color: #b23c3c; }
+.depara-cartao.atual { background: var(--primaria-claro); border-color: var(--primaria); }
+.depara-cartao header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.depara-cartao h3 { margin: 0; font-size: 15px; }
+.depara-cartao > .btn { align-self: flex-start; margin-top: auto; }
+.depara-mapas { margin: 0; font-size: 13px; }
+.depara-problemas, .depara-alternativos { margin: 0; padding-left: 18px; font-size: 12.5px; }
+.depara-problemas { color: #b23c3c; }
+.depara-alternativos li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.depara-estado {
+  display: inline-block; padding: 2px 8px; border-radius: 999px; border: 0;
+  font-size: 12px; font-weight: 600; color: #fff; white-space: nowrap;
+}
+button.depara-estado { cursor: pointer; }
+.depara-estado.pronto     { background: #1f7a3d; }
+.depara-estado.incompleto { background: #8a5d0c; }
+.depara-estado.sem_mapa   { background: #b23c3c; }
+button.link { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
+button.link:disabled { opacity: .5; cursor: default; }
+.depara-geral { width: 100%; border-collapse: collapse; font-size: 13px; }
+.depara-geral th, .depara-geral td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--track); vertical-align: top; }
+.depara-copia { border: 1px solid var(--borda); border-radius: 8px; padding: 8px 12px; margin: 12px 0; display: grid; gap: 6px; }
+.depara-copia label, .depara-sobrescrever { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
+.depara-copia label.apagado { opacity: .55; }
+.depara-divisor { border: 0; border-top: 1px solid var(--borda); margin: 16px 0 12px; }
+.depara-editando { display: block; padding: 9px 0; font-size: 15px; }

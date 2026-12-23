@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProfileAtual } from "@/lib/supabase/route";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
-import { TIPOS_SADA } from "@/lib/sada/import";
+import { ROTULO_TIPO, TIPOS_SADA, type TipoSada } from "@/lib/sada/import";
+import { escolherMapa, mapasDoEnte, mensagemSemDePara } from "@/lib/sada/depara-banco";
 import { somenteDigitos } from "@/lib/mascaras";
 
 export const runtime = "nodejs";
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ erro: "Sem acesso ao SADA." }, { status: 403 });
   }
 
-  const { cnpj: cnpjBruto, tipo, arquivoNome, anos } = (await req.json()) || {};
+  const { cnpj: cnpjBruto, tipo, arquivoNome, anos, mapaNome } = (await req.json()) || {};
   const cnpj = somenteDigitos(cnpjBruto ?? "");
   if (!cnpj || !TIPOS_SADA.includes(tipo)) {
     return NextResponse.json({ erro: "Informe CNPJ e um tipo válido." }, { status: 400 });
@@ -42,6 +43,22 @@ export async function POST(req: NextRequest) {
   const anoMax = anosValidos.length ? Math.max(...anosValidos) : null;
 
   const sb = getSupabaseAdmin();
+
+  // Sem DE/PARA não se abre lote. As linhas deste caminho chegam já
+  // traduzidas pelo navegador, então a conferência tem de ser aqui, antes da
+  // primeira: depois não há como saber com que mapa foram lidas.
+  try {
+    const nome = typeof mapaNome === "string" && mapaNome.trim() ? mapaNome.trim() : null;
+    if (!escolherMapa(await mapasDoEnte(sb, cnpj, tipo), nome)) {
+      return NextResponse.json(
+        { erro: mensagemSemDePara(ROTULO_TIPO[tipo as TipoSada], nome), semDePara: true },
+        { status: 409 },
+      );
+    }
+  } catch (e) {
+    return NextResponse.json({ erro: (e as Error).message }, { status: 500 });
+  }
+
   const ins = await sb
     .from("sada_importacoes")
     .insert({

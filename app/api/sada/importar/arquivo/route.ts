@@ -7,7 +7,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { getProfileAtual } from "@/lib/supabase/route";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
-import { TIPOS_SADA, TipoSada } from "@/lib/sada/import";
+import { ROTULO_TIPO, TIPOS_SADA, TipoSada } from "@/lib/sada/import";
+import { escolherMapa, mapasDoEnte, mensagemSemDePara } from "@/lib/sada/depara-banco";
 import { configDePara, importarArquivo, temCopy } from "@/lib/sada/ingestao";
 import { somenteDigitos } from "@/lib/mascaras";
 
@@ -77,6 +78,19 @@ export async function POST(req: NextRequest) {
   }
 
   const sb = getSupabaseAdmin();
+
+  // Conferido ANTES de receber o arquivo: recusar depois de um envio de
+  // centenas de MB seria fazer a pessoa esperar para ouvir um não.
+  try {
+    if (!escolherMapa(await mapasDoEnte(sb, cnpj, tipo), mapaNome)) {
+      return NextResponse.json(
+        { erro: mensagemSemDePara(ROTULO_TIPO[tipo as TipoSada], mapaNome), semDePara: true },
+        { status: 409 },
+      );
+    }
+  } catch (e) {
+    return NextResponse.json({ erro: (e as Error).message }, { status: 500 });
+  }
 
   // Duas leituras grandes ao mesmo tempo no mesmo ente/tipo disputariam
   // memória e acabariam gravando lotes concorrentes.

@@ -15,6 +15,8 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import Modal from "@/app/components/Modal";
 import { ComoUsar, Dica } from "@/app/components/Ajuda";
 import { ROTULO_TIPO, TIPOS_SADA, TipoSada } from "@/lib/sada/import";
+import { ehPlanilhaBinaria } from "@/lib/sada/texto";
+import { PainelEnte, usePainel, VisaoGeral } from "./PainelEnte";
 import {
   AbaEscolhida, AbasModo, camposDoTipo, CampoValor, chaveValor, compilarMapa,
   AcaoCascata, aplicarNaCascata, degraus, ehCascata, ehConstante, Mapa, podeDispensar,
@@ -29,6 +31,8 @@ interface Planilha {
   abaLida: string;
   cabecalho: string[];
   amostra: unknown[][];
+  /** CSV/TXT: sem abas, com o ano numa coluna. */
+  texto: boolean;
   /** O arquivo em si. A aba de Valores relê dele quando precisa — guardar as
    *  linhas todas em estado era o que derrubava a aba com arquivo grande. */
   arquivo: File;
@@ -59,6 +63,9 @@ const ROTULO_MODO: Record<string, string> = {
   abas_escolhidas: "Abas escolhidas, ano informado",
   ano_na_coluna: "Ano vem de uma coluna",
 };
+
+/** Quanto de um arquivo de texto se lê para achar o cabeçalho e a amostra. */
+const COMECO_DO_TEXTO = 2 * 1024 * 1024;
 
 const SEM_ORIGEM = "";
 const CONSTANTE = "\u0000constante";
@@ -115,7 +122,12 @@ function descreverRegra(r: RegraMapa | undefined) {
 export default function DeParaPage() {
   const [cnpj, setCnpj] = useState("");
   const [tipo, setTipo] = useState<TipoSada>("divida_ativa");
-  const [aba, setAba] = useState<"colunas" | "valores" | "salvos">("colunas");
+  // Sem ente aberto não há o que editar: a tela começa na visão de todos.
+  const [aba, setAba] = useState<"geral" | "colunas" | "valores" | "salvos">("geral");
+  /** Sobe a cada gravação, para o painel reler o estado dos quatro tipos. */
+  const [versaoPainel, setVersaoPainel] = useState(0);
+  const painel = usePainel(versaoPainel);
+  const enteAberto = somenteDigitos(cnpj).length === 14;
 
   const [planilha, setPlanilha] = useState<Planilha | null>(null);
   const [mapa, setMapa] = useState<Mapa>({});
@@ -202,7 +214,9 @@ export default function DeParaPage() {
     if (!w) return Promise.reject(new Error("Leitor de planilha indisponível."));
     return new Promise<DoPlanilhaWorker>((ok, falha) => {
       emCurso.current = { ok, falha };
-      w.postMessage(msg, [msg.arquivo]);
+      // Só bytes são transferíveis; o arquivo de texto vai como File, que o
+      // worker lê em fluxo.
+      w.postMessage(msg, msg.arquivo instanceof ArrayBuffer ? [msg.arquivo] : []);
     });
   }
 
@@ -267,8 +281,9 @@ export default function DeParaPage() {
 
       if (j.padrao) {
         setAviso(
-          "Este ente ainda não tem DE/PARA cadastrado. O que aparece abaixo é o " +
-          "layout posicional padrão — é exatamente o que a importação usa hoje.",
+          `Este ente ainda não tem DE/PARA de ${ROTULO_TIPO[tipoAlvo]}, e sem ele o arquivo não é importado. ` +
+          "Envie um arquivo de referência para o sistema sugerir o mapa. O que aparece abaixo é o " +
+          "layout posicional histórico, só como ponto de partida: nada vale até salvar.",
         );
       }
     } catch (e) {
@@ -288,17 +303,25 @@ export default function DeParaPage() {
       // A leitura roda no worker: o .xlsx é descompactado inteiro antes de
       // qualquer linha ser lida (13 s no export de 83 MB), e aqui isso seria
       // a aba congelada, sem nem pintar o "Lendo a planilha…".
-      const resp = await pedirAoWorker({ acao: "preview", arquivo: await f.arrayBuffer() });
+      // Arquivo de texto: basta o começo para o cabeçalho e a amostra. Um CSV
+      // de 200 MB inteiro na memória só para ler a primeira linha travaria a
+      // aba. A planilha (.xlsx) precisa ir inteira: é um zip.
+      const inicio = new Uint8Array(await f.slice(0, 4).arrayBuffer());
+      const bytes = ehPlanilhaBinaria(inicio) ? await f.arrayBuffer() : await f.slice(0, COMECO_DO_TEXTO).arrayBuffer();
+      const resp = await pedirAoWorker({ acao: "preview", arquivo: bytes });
       if (resp.tipo !== "preview") throw new Error("Resposta inesperada do leitor.");
 
-      const { nomesAbas, abaLida, cabecalho, amostra } = resp;
-      setPlanilha({ nomesAbas, abaLida, cabecalho, amostra, arquivo: f });
+      const { nomesAbas, abaLida, cabecalho, amostra, texto } = resp;
+      setPlanilha({ nomesAbas, abaLida, cabecalho, amostra, texto, arquivo: f });
 
       // Só sugere quando não há mapa cadastrado — não sobrescreve trabalho salvo.
       if (ehPadrao) {
-        const sug = sugerirMapa(tipo, cabecalho, abasModo);
+        // Texto não tem aba: o ano só pode vir de uma coluna.
+        const modo: AbasModo = texto ? "ano_na_coluna" : abasModo;
+        if (texto) { setAbasModo(modo); setAbasEscolhidas([]); }
+        const sug = sugerirMapa(tipo, cabecalho, modo, amostra);
         setMapa(sug);
-        const naoCasou = campos.filter((c) => !sug[c.campo]).map((c) => c.rotulo);
+        const naoCasou = camposDoTipo(tipo, modo, camposOpcionais).filter((c) => !sug[c.campo]).map((c) => c.rotulo);
         setAviso(
           naoCasou.length === 0
             ? "Todas as colunas foram reconhecidas. Confira antes de salvar."
@@ -308,7 +331,7 @@ export default function DeParaPage() {
 
       // Abas cujo nome não é ano sugerem o modo "abas escolhidas".
       const todosAno = nomesAbas.every((n) => Number.isFinite(parseInt(n, 10)));
-      if (!todosAno && abasModo === "ano_no_nome") {
+      if (!texto && !todosAno && abasModo === "ano_no_nome") {
         setAbasModo("abas_escolhidas");
         setAbasEscolhidas(nomesAbas.map((n) => ({
           nome: n,
@@ -509,6 +532,8 @@ export default function DeParaPage() {
   }, [planilha, compilado]);
 
   const camposMapeados = campos.filter((c) => mapa[c.campo]).length;
+  /** Valores que o arquivo traz e ainda não têm destino escolhido. */
+  const semTraducao = pares.filter((p) => p.valor_origem.trim() && !p.valor_canonico.trim()).length;
 
   // -------------------------------------------------------------------
   // Valores distintos (aba Valores)
@@ -525,16 +550,19 @@ export default function DeParaPage() {
     setErro(""); setOk("");
     setCarregando(true);
     try {
-      const resp = await pedirAoWorker({
-        acao: "valores",
-        arquivo: await planilha.arquivo.arrayBuffer(),
-        tipo,
-        mapa,
-        cabecalho: planilha.cabecalho,
-        campo: campoValor,
-      });
+      const resp = await pedirAoWorker(planilha.texto
+        ? { acao: "valores_texto", arquivo: planilha.arquivo, tipo, mapa, campo: campoValor }
+        : {
+            acao: "valores",
+            arquivo: await planilha.arquivo.arrayBuffer(),
+            tipo,
+            mapa,
+            cabecalho: planilha.cabecalho,
+            campo: campoValor,
+          });
       if (resp.tipo !== "valores") throw new Error("Resposta inesperada do leitor.");
 
+      const jaTinha = new Set(pares.map((p) => chaveValor(p.valor_origem)));
       setPares((atuais) => {
         const jaTem = new Set(atuais.map((p) => chaveValor(p.valor_origem)));
         const novos = resp.distintos
@@ -542,10 +570,16 @@ export default function DeParaPage() {
           .map((v) => ({ valor_origem: v, valor_canonico: "" }));
         return [...atuais, ...novos];
       });
+      const semTraducao = resp.distintos.filter((v) => !jaTinha.has(chaveValor(v))).length;
       setOk(
-        `${resp.distintos.length} valor(es) distinto(s) em ${resp.lidas.toLocaleString("pt-BR")} linhas lidas — ` +
-        `amostra das primeiras ${resp.limitePorAba.toLocaleString("pt-BR")} linhas de cada aba. ` +
-        "Se o ente usar uma sigla só lá no fim do arquivo, acrescente a linha à mão.",
+        `${resp.distintos.length} valor(es) distinto(s) em ${resp.lidas.toLocaleString("pt-BR")} linhas lidas` +
+        (resp.limitePorAba === null
+          ? " — o arquivo inteiro. "
+          : ` — amostra das primeiras ${resp.limitePorAba.toLocaleString("pt-BR")} linhas de cada aba. ` +
+            "Se o ente usar uma sigla só lá no fim do arquivo, acrescente a linha à mão. ") +
+        (semTraducao === 0
+          ? "Todos já estavam na lista."
+          : `${semTraducao} ainda sem tradução: foram acrescentados no fim, com o destino em branco.`),
       );
     } catch (e) {
       setErro((e as Error).message);
@@ -581,6 +615,7 @@ export default function DeParaPage() {
       const j = await r.json();
       if (!r.ok) throw new Error(j.erro || "Falha ao salvar.");
       setEhPadrao(false);
+      setVersaoPainel((v) => v + 1);
       setNomeSalvo(nome.trim() || "Padrão");
       setOk("DE/PARA de colunas salvo.");
       if (j.avisos?.length) setAviso(j.avisos.join(" "));
@@ -646,6 +681,30 @@ export default function DeParaPage() {
     }
   }
 
+  /** Abre no editor um ente e, se vierem, um tipo e um mapa (do painel). */
+  async function escolherEnte(cnpjNovo: string, tipoNovo: TipoSada = tipo, nomeNovo = "") {
+    setCnpj(cnpjNovo);
+    setTipo(tipoNovo);
+    setNome(nomeNovo);
+    setAba("colunas");
+    // O arquivo de referência é de outro ente ou de outro tipo: mantê-lo
+    // ofereceria as colunas erradas.
+    setPlanilha(null);
+    if (inputArquivo.current) inputArquivo.current.value = "";
+    await carregar(cnpjNovo, tipoNovo, nomeNovo);
+  }
+
+  // Quem chega da tela de importação ("cadastrar o DE/PARA de X") já cai no
+  // ente e no tipo certos.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const c = somenteDigitos(q.get("cnpj") ?? "");
+    const tp = q.get("tipo") as TipoSada | null;
+    if (c.length === 14) void escolherEnte(c, tp && TIPOS_SADA.includes(tp) ? tp : undefined);
+    // Só na chegada: depois disso quem manda é o painel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   /** Abre um mapa da listagem na aba de edição. */
   async function editarSalvo(m: MapaSalvo) {
     setCnpj(m.cnpjOrgao);
@@ -677,8 +736,8 @@ export default function DeParaPage() {
     setOk("");
   }
 
-  /** Apaga um mapa. Confirmado no modal, porque sem mapa a importação daquele
-   *  ente volta ao layout posicional padrão sem avisar ninguém. */
+  /** Apaga um mapa. Confirmado no modal, porque sem mapa os arquivos daquele
+   *  tipo deixam de poder ser importados. */
   async function excluirSalvo(m: MapaSalvo) {
     setErro(""); setOk("");
     setSalvando(true);
@@ -689,6 +748,7 @@ export default function DeParaPage() {
       if (!r.ok) throw new Error(j.erro || "Falha ao excluir.");
       setExcluindo(null);
       setAberto(null);
+      setVersaoPainel((v) => v + 1);
       await carregarSalvos();
       // Se o mapa aberto na aba de edição era esse, o que está na tela não
       // existe mais no banco — limpar evita salvar de volta sem querer.
@@ -700,7 +760,7 @@ export default function DeParaPage() {
         linhas: [
           `"${m.nome}" · ${ROTULO_TIPO[m.tipo as TipoSada] ?? m.tipo} · ente ${m.cnpjOrgao}.`,
           j.restantes === 0
-            ? "Era o último mapa deste ente para este tipo: a próxima importação volta a usar o layout posicional padrão."
+            ? "Era o último mapa deste ente para este tipo: arquivos deste tipo não podem ser importados até cadastrar outro."
             : `Restam ${j.restantes} mapa(s) deste ente para este tipo.`,
           "As importações já feitas não mudam — o mapa só é usado ao ler o arquivo.",
         ],
@@ -740,6 +800,7 @@ export default function DeParaPage() {
       const j = await r.json();
       if (!r.ok) throw new Error(j.erro || "Falha ao alterar a obrigatoriedade.");
       setCamposOpcionais(j.camposOpcionais ?? novos);
+      setVersaoPainel((v) => v + 1);
       setOk(dispensar
         ? `"${campo}" deixou de ser obrigatório neste mapa.`
         : `"${campo}" voltou a ser obrigatório neste mapa.`);
@@ -763,92 +824,89 @@ export default function DeParaPage() {
       </header>
 
       <section className="card" style={{ marginBottom: 16 }}>
-        <div className="depara-filtros">
-          <div className="field">
-            <label>
-              CNPJ do ente
-              <Dica
-                titulo="É a chave do cadastro"
-                texto={
-                  <>
-                    Só os 14 dígitos contam — a pontuação é descartada, então{" "}
-                    <code>12.345.678/0001-90</code> e <code>12345678000190</code> são o
-                    mesmo ente. Use exatamente o CNPJ que será informado na importação:
-                    é por ele que a Atualização da Dívida encontra este mapa.
-                  </>
-                }
-              />
-            </label>
-            <input value={cnpj} onChange={(e) => { setCnpj(e.target.value); setOk(""); }}
-              placeholder="Somente números" disabled={carregando || salvando} />
-          </div>
-          <div className="field">
-            <label>
-              Nome do mapa
-              <Dica
-                titulo="Para que serve o nome"
-                texto={
-                  <>
-                    Um ente pode ter mais de um mapa para o mesmo tipo — por exemplo,
-                    quando trocou de sistema e os arquivos antigos e novos têm
-                    cabeçalhos diferentes. O nome é o que distingue os dois na hora de
-                    importar. Deixe em branco e ele vira <code>Padrão</code>.
-                    <br /><br />
-                    Mudar o nome de um mapa já salvo e clicar em Salvar{" "}
-                    <strong>renomeia</strong>: o antigo deixa de existir.
-                  </>
-                }
-              />
-            </label>
-            <input value={nome} list="depara-nomes" disabled={carregando || salvando}
-              onChange={(e) => { setNome(e.target.value); setOk(""); }}
-              placeholder="Padrão" />
-            <datalist id="depara-nomes">
-              {nomesDisponiveis.map((n) => <option key={n} value={n} />)}
-            </datalist>
-          </div>
-          <div className="field">
-            <label>Tipo de planilha</label>
-            <select value={tipo} disabled={carregando || salvando}
-              onChange={(e) => { setTipo(e.target.value as TipoSada); setMapa({}); setPlanilha(null); setOk(""); }}>
-              {TIPOS_SADA.map((t) => <option key={t} value={t}>{ROTULO_TIPO[t]}</option>)}
-            </select>
-          </div>
-          {/* Sem a seta o React passaria o evento de clique como primeiro
-              argumento, que agora é o CNPJ. */}
-          <button className="btn" onClick={() => void carregar()} disabled={carregando || salvando}>
-            {carregando ? "Carregando…" : "Carregar"}
-          </button>
-        </div>
+        <PainelEnte
+          dados={painel.dados}
+          erro={painel.erro}
+          cnpj={cnpj}
+          tipo={tipo}
+          nome={nomeSalvo}
+          ocupado={carregando || salvando}
+          onEscolher={(c, tp, n) => void escolherEnte(c, tp, n)}
+          onMudou={(m) => {
+            setOk(m); setErro("");
+            setVersaoPainel((v) => v + 1);
+            setSalvos(null);
+            // O mapa aberto pode ter mudado por baixo (cópia, troca de principal).
+            if (enteAberto) void carregar(cnpj, tipo, "");
+          }}
+        />
 
-        <div className="field" style={{ marginTop: 12 }}>
-          <label>
-            Planilha de referência (.xlsx)
-            <Dica
-              titulo="Este arquivo não é importado"
-              texto={
-                <>
-                  Serve só para ler o cabeçalho (a primeira linha de cada aba), sugerir
-                  o mapa, listar as abas e mostrar o preview. Nenhuma linha dele entra
-                  no banco — a importação é feita em Atualização da Dívida.
-                  <br /><br />
-                  Por isso pode ser um recorte pequeno do arquivo real, desde que
-                  tenha <strong>as mesmas colunas</strong> e os mesmos nomes de aba.
-                </>
-              }
-            />
-          </label>
-          <input ref={inputArquivo} type="file" accept=".xlsx" disabled={carregando || salvando}
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) lerArquivo(f); }} />
-          <small>
-            Só para ler o cabeçalho e sugerir o mapa — <strong>este arquivo não é importado</strong>.
-            A importação continua em <Link href="/sada/atualizacao">Atualização da Dívida</Link>.
-          </small>
-        </div>
+        {enteAberto && (
+          <>
+            <hr className="depara-divisor" />
+            <div className="depara-filtros">
+              <div className="field" style={{ flex: "0 1 auto" }}>
+                <label>Editando</label>
+                <strong className="depara-editando">{ROTULO_TIPO[tipo]}</strong>
+              </div>
+              <div className="field">
+                <label>
+                  Nome do mapa
+                  <Dica
+                    titulo="Para que serve o nome"
+                    texto={
+                      <>
+                        Um ente pode ter mais de um mapa para o mesmo tipo — por exemplo,
+                        quando trocou de sistema e os arquivos antigos e novos têm
+                        cabeçalhos diferentes. O nome é o que distingue os dois na hora de
+                        importar. Deixe em branco e ele vira <code>Padrão</code>.
+                        <br /><br />
+                        Mudar o nome de um mapa já salvo e clicar em Salvar{" "}
+                        <strong>renomeia</strong>: o antigo deixa de existir.
+                      </>
+                    }
+                  />
+                </label>
+                <input value={nome} list="depara-nomes" disabled={carregando || salvando}
+                  onChange={(e) => { setNome(e.target.value); setOk(""); }}
+                  placeholder="Padrão" />
+                <datalist id="depara-nomes">
+                  {nomesDisponiveis.map((n) => <option key={n} value={n} />)}
+                </datalist>
+              </div>
+            </div>
 
-        {ehPadrao && (
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>
+                Arquivo de referência (.xlsx, .csv ou .txt)
+                <Dica
+                  titulo="Este arquivo não é importado"
+                  texto={
+                    <>
+                      Serve só para ler o cabeçalho (a primeira linha de cada aba), sugerir
+                      o mapa, listar as abas e mostrar o preview. Nenhuma linha dele entra
+                      no banco — a importação é feita em Atualização da Dívida.
+                      <br /><br />
+                      Por isso pode ser um recorte pequeno do arquivo real, desde que
+                      tenha <strong>as mesmas colunas</strong> e os mesmos nomes de aba.
+                    </>
+                  }
+                />
+              </label>
+              <input ref={inputArquivo} type="file" accept=".xlsx,.csv,.txt" disabled={carregando || salvando}
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) lerArquivo(f); }} />
+              <small>
+                Só para ler o cabeçalho e sugerir o mapa — <strong>este arquivo não é importado</strong>.
+                A importação continua em <Link href="/sada/atualizacao">Atualização da Dívida</Link>.
+              </small>
+            </div>
+          </>
+        )}
+
+        {enteAberto && ehPadrao && !carregando && (
           <p className="detalhe" style={{ marginTop: 8 }}>
-            Situação: <strong>sem cadastro</strong> — a importação usa o layout posicional padrão.
+            Situação: <strong>sem cadastro</strong>. Arquivos de {ROTULO_TIPO[tipo]} deste ente não
+            podem ser importados até o mapa ser salvo.
           </p>
         )}
         {erro && <p className="msg erro">{erro}</p>}
@@ -857,12 +915,19 @@ export default function DeParaPage() {
       </section>
 
       <div className="depara-abas">
-        <button className={aba === "colunas" ? "ativa" : ""} onClick={() => setAba("colunas")}>
-          Colunas ({camposMapeados}/{campos.length})
+        <button className={aba === "geral" ? "ativa" : ""} onClick={() => setAba("geral")}>
+          Todos os entes{painel.dados ? ` (${painel.dados.entes.length})` : ""}
         </button>
-        <button className={aba === "valores" ? "ativa" : ""} onClick={() => setAba("valores")}>
-          Valores ({pares.length})
-        </button>
+        {enteAberto && (
+          <button className={aba === "colunas" ? "ativa" : ""} onClick={() => setAba("colunas")}>
+            Colunas ({camposMapeados}/{campos.length})
+          </button>
+        )}
+        {enteAberto && (
+          <button className={aba === "valores" ? "ativa" : ""} onClick={() => setAba("valores")}>
+            Valores ({pares.length}{semTraducao > 0 ? `, ${semTraducao} sem tradução` : ""})
+          </button>
+        )}
         <button
           className={aba === "salvos" ? "ativa" : ""}
           onClick={() => { setAba("salvos"); if (!salvos) void carregarSalvos(); }}
@@ -871,22 +936,28 @@ export default function DeParaPage() {
         </button>
       </div>
 
+      {aba === "geral" && (
+        <section className="card">
+          <VisaoGeral dados={painel.dados} onEscolher={(c, tp) => void escolherEnte(c, tp)} />
+        </section>
+      )}
+
       {aba === "colunas" && (
         <>
           <ComoUsar chave="depara-colunas" titulo="Como montar o DE/PARA de colunas">
             <p>
               Esta aba responde a uma pergunta por campo do SADA:{" "}
               <em>de qual coluna da planilha deste ente sai este valor?</em> Sem esse
-              cadastro a importação lê <strong>por posição</strong> (1ª coluna, 2ª
-              coluna…), que só acerta se o arquivo vier no layout histórico.
+              cadastro o arquivo <strong>não é importado</strong>: cada ente precisa de
+              um DE/PARA para cada um dos quatro arquivos.
             </p>
             <ol>
               <li>
-                Informe o <strong>CNPJ</strong> e o <strong>tipo</strong> e clique em{" "}
-                <strong>Carregar</strong>: traz o que já estiver salvo para este ente.
+                Escolha o <strong>cliente</strong> e o <strong>CNPJ</strong> e clique no
+                cartão do arquivo: traz o que já estiver salvo para este ente.
               </li>
               <li>
-                Envie a <strong>planilha de referência</strong>. Ela serve só para ler
+                Envie o <strong>arquivo de referência</strong> (.xlsx, .csv ou .txt). Ela serve só para ler
                 o cabeçalho e mostrar o preview — <strong>não é importada</strong>.
                 Pode ser um recorte com poucas linhas.
               </li>
@@ -1418,8 +1489,8 @@ export default function DeParaPage() {
             </li>
             <li>
               <strong>Excluir</strong> — apaga o cadastro. Os dados já importados não
-              mudam, mas se for o último mapa daquele ente para aquele tipo, a próxima
-              importação volta a ler a planilha por posição.
+              mudam, mas se for o último mapa daquele ente para aquele tipo, arquivos
+              desse tipo deixam de poder ser importados até cadastrar outro.
             </li>
           </ul>
           <p>
@@ -1603,9 +1674,9 @@ export default function DeParaPage() {
               ler o arquivo.
             </li>
             <li>
-              Se este for o último mapa do ente para este tipo, a próxima importação
-              volta a ler a planilha <strong>por posição</strong> (layout padrão) — o
-              que pode traduzir tudo errado sem dar erro.
+              Se este for o último mapa do ente para este tipo, arquivos deste tipo{" "}
+              <strong>deixam de poder ser importados</strong> até outro ser cadastrado.
+              Se for o principal e houver outros, o mais recente passa a ser o principal.
             </li>
           </ul>
           <div className="actions">

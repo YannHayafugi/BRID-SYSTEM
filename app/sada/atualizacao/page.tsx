@@ -88,6 +88,10 @@ interface ConfigDePara {
   pares: { campo: "sigla" | "fase"; valor_origem: string; valor_canonico: string }[];
 }
 
+/** A mesma recusa que o servidor dá, dita antes de enviar o arquivo. */
+const MSG_SEM_DEPARA = (t: TipoSada) =>
+  `Este ente ainda não tem DE/PARA de ${ROTULO_TIPO[t]}. Sem ele o arquivo não é importado.`;
+
 export default function AtualizacaoDivida() {
   const [tipo, setTipo] = useState<TipoSada>("divida_ativa");
   const [cnpj, setCnpj] = useState("");
@@ -115,6 +119,11 @@ export default function AtualizacaoDivida() {
   // o comportamento de quando só podia existir um mapa por ente+tipo.
   const [mapaNome, setMapaNome] = useState("");
   const [mapasDisponiveis, setMapasDisponiveis] = useState<string[]>([]);
+  /** Nome do mapa principal do ente+tipo, para dizer qual é o "padrão". */
+  const [mapaPrincipal, setMapaPrincipal] = useState<string | null>(null);
+  /** O ente não tem DE/PARA deste tipo: a importação não começa. Nulo
+   *  enquanto não se sabe (CNPJ incompleto, consulta em curso). */
+  const [semDePara, setSemDePara] = useState<boolean | null>(null);
   /** Importação em curso no servidor (arquivo grande). */
   const [job, setJob] = useState<JobServidor | null>(null);
   /** O que este servidor aguenta. Nulo enquanto não respondeu. */
@@ -198,13 +207,16 @@ export default function AtualizacaoDivida() {
     analisado.current = null;
   }
 
-  /** Busca o DE/PARA do ente. Sem cadastro a API devolve o layout posicional
-   *  padrão (`padrao: true`), então esta tela funciona igual para ente antigo. */
+  /** Busca o DE/PARA do ente. Sem cadastro (`padrao: true`) a importação é
+   *  recusada: ler por posição punha os dados nas colunas erradas sem erro. */
   async function carregarDePara(cnpjLimpo: string, t: TipoSada, nome: string): Promise<ConfigDePara> {
     const q = nome ? `&nome=${encodeURIComponent(nome)}` : "";
     const r = await fetch(`/api/sada/depara?cnpj=${encodeURIComponent(cnpjLimpo)}&tipo=${t}${q}`);
     const j = await r.json();
     if (!r.ok) throw new Error(j.erro || "Falha ao carregar o DE/PARA do ente.");
+
+    setSemDePara(!!j.padrao);
+    if (j.padrao) throw new Error(MSG_SEM_DEPARA(t));
 
     const rv = await fetch(`/api/sada/depara/valores?cnpj=${encodeURIComponent(cnpjLimpo)}`);
     const jv = await rv.json().catch(() => ({ pares: [] }));
@@ -226,15 +238,17 @@ export default function AtualizacaoDivida() {
    *  falhar aqui não impede importar, só esconde a escolha. */
   async function carregarMapas(t: TipoSada) {
     const c = somenteDigitos(cnpj);
-    if (!c) { setMapasDisponiveis([]); return; }
+    if (c.length !== 14) { setMapasDisponiveis([]); setMapaPrincipal(null); setSemDePara(null); return; }
     try {
       const r = await fetch(`/api/sada/depara?cnpj=${encodeURIComponent(c)}&tipo=${t}`);
       const j = await r.json();
       const nomes: string[] = r.ok ? (j.nomes ?? []) : [];
       setMapasDisponiveis(nomes);
+      setMapaPrincipal(r.ok ? j.principal ?? null : null);
+      setSemDePara(r.ok ? !!j.padrao : null);
       setMapaNome((atual) => (nomes.includes(atual) ? atual : ""));
     } catch {
-      setMapasDisponiveis([]);
+      setMapasDisponiveis([]); setSemDePara(null);
     }
   }
 
@@ -272,6 +286,10 @@ export default function AtualizacaoDivida() {
       );
       return;
     }
+
+    // Já se sabe que não há DE/PARA: nem lê o arquivo. O servidor recusa do
+    // mesmo jeito; aqui é só para não fazer a pessoa esperar pelo não.
+    if (semDePara) { setErro(MSG_SEM_DEPARA(tipo)); return; }
 
     setRodando(true); setProgresso(0); setStatus("Preparando…"); setJob(null);
     marcar(pos, "rodando");
@@ -344,6 +362,8 @@ export default function AtualizacaoDivida() {
       setProgresso(0);
       const ini = await post("/api/sada/importar", {
         cnpj: cnpjLimpo, tipo, arquivoNome: arq.name,
+        // O servidor confere que este mapa existe antes de abrir o lote.
+        mapaNome: mapaNome || null,
         // Sem isto o servidor aposenta todos os lotes do ente+tipo, e uma
         // importação de um ano só faz os demais sumirem dos dashboards.
         anos,
@@ -599,8 +619,8 @@ export default function AtualizacaoDivida() {
                 <>
                   O ente é identificado só pelos 14 dígitos — pontuação é ignorada.
                   Se o CNPJ digitado aqui não for o mesmo cadastrado no DE/PARA, o
-                  sistema não acha o mapa e volta a ler a planilha por posição, sem
-                  reclamar de nada: os dados entram nas colunas erradas.
+                  sistema não acha o mapa e recusa o arquivo: nada é importado sem
+                  DE/PARA.
                 </>
               }
             />
@@ -621,18 +641,28 @@ export default function AtualizacaoDivida() {
                     Aparece porque este ente tem mais de um DE/PARA para este tipo —
                     normalmente quando trocou de sistema e os arquivos antigos e novos
                     têm cabeçalhos diferentes. Escolha o que corresponde ao arquivo que
-                    está subindo; &ldquo;Mais recente&rdquo; usa o último salvo.
+                    está subindo; &ldquo;Principal&rdquo; é o que foi marcado para uso
+                    na tela do DE/PARA.
                   </>
                 }
               />
             </label>
             <select value={mapaNome} disabled={rodando}
               onChange={(e) => { setMapaNome(e.target.value); resetarVerificacao(); }}>
-              <option value="">Mais recente</option>
+              <option value="">Principal{mapaPrincipal ? ` (${mapaPrincipal})` : ""}</option>
               {mapasDisponiveis.map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
             <small>Este ente tem mais de um mapa cadastrado para este tipo de planilha.</small>
           </div>
+        )}
+
+        {semDePara && (
+          <p className="msg erro" role="alert">
+            {MSG_SEM_DEPARA(tipo)}{" "}
+            <Link href={`/sada/depara?cnpj=${somenteDigitos(cnpj)}&tipo=${tipo}`}>
+              Cadastrar o DE/PARA de {ROTULO_TIPO[tipo]}
+            </Link>
+          </p>
         )}
 
         <div className="field">
@@ -788,7 +818,8 @@ export default function AtualizacaoDivida() {
         )}
 
         <div className="actions">
-          <button className="btn" onClick={() => atualizar(false, arquivo ?? undefined, indice)} disabled={rodando}>
+          <button className="btn" onClick={() => atualizar(false, arquivo ?? undefined, indice)}
+            disabled={rodando || semDePara === true}>
             {rodando ? "Atualizando…" : "Atualizar dívida"}
           </button>
           {rodando && (
