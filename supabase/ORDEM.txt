@@ -18,6 +18,9 @@ schema-unificado.sql
 gp-profiles-superadmin.sql
 sada-schema.sql
 rls-gp-politicas.sql
+# As politicas acima so valem com a RLS ligada, e num banco novo ela nasce
+# desligada. O arquivo de politicas nao liga: presumia o banco antigo.
+gp-rls-ligar.sql
 
 # Cadastros e recursos que vieram depois
 sada-regras-tributarias.sql
