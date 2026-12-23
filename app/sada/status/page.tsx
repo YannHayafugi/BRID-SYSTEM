@@ -7,7 +7,7 @@
  * cada uma: foi enviada, com que qualidade veio, e — em planilha para
  * devolver ao ente — quais linhas estão com dado obrigatório em branco.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { EstadoPlanilha, StatusCliente, StatusPlanilha } from "@/lib/sada/status";
 
@@ -15,6 +15,8 @@ interface Resposta {
   clientes: StatusCliente[];
   resumo: { total: number; completos: number; linhasComFalta: number };
   exportacao: boolean;
+  orgaos: { id: string; nome: string }[];
+  podeVincular: boolean;
 }
 
 const inteiro = (n: number) => n.toLocaleString("pt-BR");
@@ -77,7 +79,7 @@ export default function StatusPlanilhasPage() {
   const [baixando, setBaixando] = useState("");
   const [erroDownload, setErroDownload] = useState<{ chave: string; texto: string } | null>(null);
 
-  useEffect(() => {
+  const carregar = useCallback(() => {
     fetch("/api/sada/status")
       .then(async (r) => {
         const j = await r.json();
@@ -86,6 +88,33 @@ export default function StatusPlanilhasPage() {
       })
       .catch((e) => setErro((e as Error).message));
   }, []);
+  useEffect(carregar, [carregar]);
+
+  // Vínculo CNPJ -> cliente, para o CNPJ que tem planilha e não é de ninguém.
+  const [escolha, setEscolha] = useState<Record<string, string>>({});
+  const [vinculando, setVinculando] = useState("");
+  const [erroVinculo, setErroVinculo] = useState<{ cnpj: string; texto: string } | null>(null);
+
+  async function vincular(cnpj: string) {
+    const orgaoId = escolha[cnpj];
+    if (!orgaoId) return;
+    setVinculando(cnpj);
+    setErroVinculo(null);
+    try {
+      const r = await fetch("/api/sada/clientes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orgaoId, cnpj }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.erro ?? "Não foi possível vincular.");
+      carregar();
+    } catch (e) {
+      setErroVinculo({ cnpj, texto: (e as Error).message });
+    } finally {
+      setVinculando("");
+    }
+  }
 
   const visiveis = useMemo(
     () => (d?.clientes ?? []).filter((c) => !soPendentes || !c.completo),
@@ -185,10 +214,38 @@ export default function StatusPlanilhasPage() {
                   <div>
                     <h2 style={{ margin: 0 }}>{c.nome}</h2>
                     <small className="detalhe">
-                      {c.id ? c.cnpjs.map(cnpjMascara).join(" · ") : (
-                        <>Planilha importada para um CNPJ ainda sem cliente. <Link href="/sada/cnpj">Vincular →</Link></>
-                      )}
+                      {c.id ? c.cnpjs.map(cnpjMascara).join(" · ")
+                        : "Há planilha importada para este CNPJ, mas ele ainda não pertence a nenhum cliente."}
                     </small>
+                    {!c.id && (
+                      <div className="status-vinculo">
+                        {!d.podeVincular ? (
+                          <small>Peça a um superadmin para vincular este CNPJ a um cliente.</small>
+                        ) : d.orgaos.length === 0 ? (
+                          <small>
+                            Nenhum cliente cadastrado. Cadastre a prefeitura em{" "}
+                            <Link href="/orgaos">Órgãos</Link> e volte aqui para vincular.
+                          </small>
+                        ) : (
+                          <>
+                            <label htmlFor={`vinc-${chave}`}>Este CNPJ é do cliente</label>
+                            <select id={`vinc-${chave}`} value={escolha[chave] ?? ""}
+                              disabled={vinculando === chave}
+                              onChange={(e) => setEscolha((x) => ({ ...x, [chave]: e.target.value }))}>
+                              <option value="">— escolha —</option>
+                              {d.orgaos.map((o) => <option key={o.id} value={o.id}>{o.nome}</option>)}
+                            </select>
+                            <button className="btn secondary" disabled={!escolha[chave] || vinculando === chave}
+                              onClick={() => vincular(chave)}>
+                              {vinculando === chave ? "Vinculando…" : "Vincular"}
+                            </button>
+                          </>
+                        )}
+                        {erroVinculo?.cnpj === chave && (
+                          <small className="erro-texto" role="alert">{erroVinculo.texto}</small>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="status-acao">
                     <button className="btn" disabled={!d.exportacao || !temDado || baixando === chave}

@@ -307,13 +307,14 @@ export default function ValidacaoTributariaPage() {
         </div>
       </section>
 
-      {erro && <p className="erro">{erro}</p>}
+      {erro && <p className="erro-texto" role="alert">{erro}</p>}
 
       <nav className="depara-abas" style={{ marginBottom: 16 }}>
         {ABAS.map((a) => (
           <button
             key={a.id}
-            className={`btn ${aba === a.id ? "" : "secondary"}`}
+            className={aba === a.id ? "ativa" : ""}
+            aria-current={aba === a.id ? "page" : undefined}
             onClick={() => setAba(a.id)}
           >
             {a.rotulo}
@@ -326,7 +327,9 @@ export default function ValidacaoTributariaPage() {
           {!checks && <p className="vazio">Carregando…</p>}
           {checks && resumo && (
             <p className="sub" style={{ marginTop: 0 }}>
-              {resumo.comProblema === 0
+              {resumo.base === 0
+                ? "Ainda não há dívida ativa importada para conferir."
+                : resumo.comProblema === 0
                 ? `Nenhuma divergência em ${fmt(resumo.base)} dívidas examinadas.`
                 : `${resumo.comProblema} verificação(ões) com ocorrência, ${fmt(resumo.totalOcorrencias)} no total, sobre ${fmt(resumo.base)} dívidas.`}
             </p>
@@ -734,7 +737,10 @@ function FormularioRegra({
       </div>
 
       <div style={{ marginTop: 12 }}>
-        <button className="btn" onClick={onSalvar} disabled={salvando || !regra.vigenciaInicio || !regra.cnpjOrgao}>
+        {/* Lei geral não tem CNPJ: exigi-lo deixava o botão apagado para
+            sempre, sem dizer por quê. */}
+        <button className="btn" onClick={onSalvar}
+          disabled={salvando || !regra.vigenciaInicio || (!geral && !regra.cnpjOrgao)}>
           {salvando ? "Salvando e recalculando…" : "Salvar regra"}
         </button>{" "}
         <button className="btn secondary" onClick={onCancelar}>Cancelar</button>

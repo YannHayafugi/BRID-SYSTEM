@@ -33,6 +33,7 @@ import {
   compilarMapa,
   compilarValores,
   padronizarSituacao,
+  sanearDatas,
   type AbaEscolhida,
   type AbasModo,
   type Mapa,
@@ -86,6 +87,7 @@ function traduzir(aba: AbaLida, linha: unknown[]): Record<string, unknown> {
   const reg = aba.compilado.aplicar(linha);
   if ("sigla" in reg) reg.sigla = valores.aplicar("sigla", reg.sigla);
   if ("fase" in reg) reg.fase = padronizarSituacao(valores.aplicar("fase", reg.fase));
+  sanearDatas(reg);
   reg.cnpj_orgao = cnpjAtual;
   // Em "ano_na_coluna" o ano ja veio do mapa, linha a linha: sobrescrever aqui
   // era justamente o que obrigava todo arquivo a ser organizado por ano.
@@ -150,7 +152,11 @@ function analisar(msg: Extract<ParaWorker, { acao: "analisar" }>) {
 
     const m = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[nome], {
       header: 1,
-      raw: false,
+      // Valor CRU, e não o texto formatado: com `raw: false` um CNPJ de 14
+      // dígitos guardado como número saía "1.23457E+13" — devedores
+      // diferentes viravam o mesmo. É também o que o leitor do servidor
+      // entrega, então os dois caminhos passam a gravar o mesmo registro.
+      raw: true,
     }) as unknown[][];
     const cabecalho = (m[0] ?? []).map((v) => String(v ?? "").trim());
     const compilado = compilarMapa(msg.tipo, msg.cfg.mapa, cabecalho, {

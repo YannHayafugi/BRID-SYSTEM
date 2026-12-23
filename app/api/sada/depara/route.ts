@@ -179,6 +179,8 @@ export async function PUT(req: NextRequest) {
     mapa?: Mapa;
     abasModo?: string;
     abas?: AbaEscolhida[] | null;
+    /** Só vale na criação do mapa; ver o comentário onde é lido. */
+    camposOpcionais?: string[];
     observacao?: string | null;
   } | null;
 
@@ -211,7 +213,23 @@ export async function PUT(req: NextRequest) {
     .eq("tipo", tipo)
     .eq("nome", chaveLeitura)
     .maybeSingle();
-  const opcionais = (atual?.campos_opcionais as string[] | null) ?? [];
+  let opcionais = (atual?.campos_opcionais as string[] | null) ?? [];
+
+  // MAPA NOVO pode nascer com dispensa. Sem isto havia um beco sem saída:
+  // planilha sem uma coluna obrigatória não deixava salvar o mapa, e a
+  // dispensa só podia ser marcada em mapa já salvo. Em mapa existente a
+  // dispensa continua sendo só do PATCH — o que vier aqui é ignorado.
+  if (!atual && Array.isArray(body.camposOpcionais)) {
+    const pedidos = Array.from(new Set(body.camposOpcionais.map((c) => String(c))));
+    const obrigatorios = new Set(
+      camposDoTipo(tipo as TipoSada, abasModo as AbasModo).filter((c) => c.obrigatorio).map((c) => c.campo),
+    );
+    const invalido = pedidos.find((c) => !obrigatorios.has(c) || !podeDispensar(c));
+    if (invalido) {
+      return NextResponse.json({ erro: `"${invalido}" não pode ser dispensado.` }, { status: 400 });
+    }
+    opcionais = pedidos;
+  }
 
   // Revalida no servidor: a tela já valida, mas o PUT é uma superfície pública.
   const v = validarMapa(tipo as TipoSada, mapa, { abasModo, opcionais });

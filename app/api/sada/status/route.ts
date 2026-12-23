@@ -34,6 +34,11 @@ export async function GET() {
       // A planilha de devolução precisa da conexão direta ao banco; sem ela a
       // tela desabilita o botão e diz por quê, em vez de falhar no clique.
       exportacao: temConexaoDireta(),
+      // Para vincular, na própria tela, o CNPJ que tem planilha e ainda não
+      // é de cliente nenhum. Vincular é de superadmin (a rota confere).
+      orgaos: clientes.map((c) => ({ id: c.id, nome: c.nome }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
+      podeVincular: profile.is_superadmin === true,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     return NextResponse.json({ erro: (e as Error).message }, { status: 500 });

@@ -3,7 +3,7 @@ import { analisarQualidade, mapearLinha, TIPOS_SADA, TipoSada } from "../lib/sad
 import {
   compilarMapa, MAPA_PADRAO, sugerirMapa, compilarValores, parseData, numero,
   camposDoTipo, podeDispensar, validarMapa, degraus, ehCascata, aplicarNaCascata,
-  situacaoCanonica, padronizarSituacao, SITUACOES,
+  situacaoCanonica, padronizarSituacao, SITUACOES, sanearDatas, converter,
   type Mapa, type RegraMapa,
 } from "../lib/sada/depara";
 
@@ -562,6 +562,43 @@ const relVenc = analisarQualidade("divida_ativa",
   [{ ano: 2024, registros: [{ ...base3, fase: "PAGO", mes_venc: 13 }] }]);
 ok("mes 13 no vencimento avisa",
   relVenc.achados.some((a) => a.codigo === "vencimento_invalido" && a.severidade === "aviso"));
+
+// ---------------------------------------------------------------------
+// Datas: so o que existe no calendario
+// ---------------------------------------------------------------------
+console.log("\ndatas validas");
+
+const dt = (v: unknown) => { const d = parseData(v); return d ? `${d.dia}/${d.mes}/${d.ano}` : null; };
+ok("data comum", dt("15/03/2019") === "15/3/2019" && dt("2019-03-15") === "15/3/2019");
+ok("ano de dois digitos", dt("15/03/19") === "15/3/2019" && dt("15/03/95") === "15/3/1995");
+ok("serial do Excel", dt(45366) === "15/3/2024" && dt("45366") === "15/3/2024");
+ok("Date (leitor do servidor, UTC)", dt(new Date(Date.UTC(2024, 2, 15))) === "15/3/2024");
+ok("29/02 em ano bissexto existe", dt("29/02/2024") === "29/2/2024");
+// O que NAO existe vira nulo, em vez de seguir ate o banco recusar o lote.
+ok("00/00/0000", dt("00/00/0000") === null);
+ok("31/04", dt("31/04/2024") === null);
+ok("29/02 em ano comum", dt("29/02/2023") === null);
+ok("formato americano lido como dia/mes", dt("12/25/2023") === null);
+ok("dia 45, mes 13", dt("45/13/2024") === null);
+ok("Date invalida", dt(new Date("x")) === null);
+// "2024" solto nao e serial: virava 16/07/1905.
+ok("ano solto nao vira 1905", dt(2024) === null && dt("2024") === null);
+
+ok("transform devolve nulo para data impossivel",
+  converter("31/04/2024", "data_dia") === null && converter("31/04/2024", "data_mes") === null
+    && converter("31/04/2024", "data_ano") === null);
+
+// Dia e mes vindos de coluna propria nao passam por parseData.
+const saneado = sanearDatas({ dia_venc: 0, mes_venc: 13, dia_lancto: 31, mes_lancto: 12, mes_arrec: 99999, ano_venc: 2020 });
+ok("fora da faixa vira nulo", saneado.dia_venc === null && saneado.mes_venc === null && saneado.mes_arrec === null);
+ok("na faixa fica", saneado.dia_lancto === 31 && saneado.mes_lancto === 12 && saneado.ano_venc === 2020);
+ok("nulo continua nulo, campo ausente continua ausente",
+  sanearDatas({ dia_venc: null }).dia_venc === null && !("mes_venc" in sanearDatas({ dia_venc: 5 })));
+
+// Tudo o que as restricoes do banco recusam tem de ter virado nulo antes.
+const extremos = sanearDatas({ dia_venc: 32, dia_lancto: -1, mes_lancto: 0 });
+ok("nada do que o banco recusa chega la",
+  extremos.dia_venc === null && extremos.dia_lancto === null && extremos.mes_lancto === null);
 
 // ---------------------------------------------------------------------
 console.log(falhas === 0 ? "\nTUDO OK" : `\n${falhas} FALHA(S)`);

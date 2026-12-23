@@ -1220,3 +1220,5 @@ textarea {
 .status-linha { color: var(--cinza); }
 .status-pct { font-size: 18px; font-weight: 700; }
 .status-campos { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--cinza); }
+.status-vinculo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
+.status-vinculo select { max-width: 320px; }
