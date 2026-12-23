@@ -14,7 +14,12 @@ function LoginForm() {
   const [erro, setErro] = useState<string | null>(
     searchParams.get("erro") === "inativo"
       ? "Sua conta ainda não foi ativada por um administrador. Fale com quem cuida do sistema."
-      : null
+      // O middleware desistiu de conferir a sessão por tempo. Dizer isso é
+      // melhor que mandar a pessoa tentar a senha de novo: provavelmente ela
+      // continua logada, e quem está fora do ar é o serviço de autenticação.
+      : searchParams.get("erro") === "indisponivel"
+        ? "O serviço de autenticação não respondeu a tempo. Tente de novo em instantes — sua senha não é o problema."
+        : null
   );
 
   async function entrar(e: React.FormEvent) {
