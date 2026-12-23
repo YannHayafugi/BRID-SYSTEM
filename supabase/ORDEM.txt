@@ -53,6 +53,13 @@ sada-incoerencia-encargo-invertido.sql
 sada-mv-leitura.sql
 sada-mv-validacao-tributaria.sql
 
+# Obrigatorios do DE/PARA: dia do vencimento, data de lancamento na divida
+# ativa e situacao com valores fixos.
+sada-datas-e-situacao.sql
+
+# Os quatro arquivos que todo ente precisa mandar, por ente.
+sada-arquivos-obrigatorios.sql
+
 # Debenture
 sada-deb-categoria-e-coortes.sql
 sada-deb-modelo.sql

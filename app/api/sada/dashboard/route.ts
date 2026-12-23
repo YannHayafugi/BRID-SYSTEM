@@ -3,6 +3,8 @@ import { getProfileAtual } from "@/lib/supabase/route";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { cnpjsDoFiltro } from "@/lib/sada/clientes";
 import { CACHE_LEITURA } from "@/lib/sada/cache";
+import { resumirArquivos } from "@/lib/sada/arquivos";
+import type { TipoSada } from "@/lib/sada/import";
 
 export const runtime = "nodejs";
 
@@ -49,7 +51,13 @@ export async function GET(req: NextRequest) {
   const qRanking = sb.from("sada_vw_ranking_tributos").select("sigla, estoque_total, arrecadado_da");
   const qDevedores = sb.from("sada_vw_top_devedores").select("cnpj_cpf, divida_total, qtd_titulos");
 
-  const [recuperacao, estoqueAno, arrecAno, ranking, devedores, pendentes] = await Promise.all([
+  // Os quatro arquivos obrigatórios por ente. Vem na mesma viagem do resto,
+  // e não numa rota própria, para o aviso de "falta arquivo" não custar uma
+  // ida extra ao servidor em toda abertura do dashboard.
+  const qArquivos = sb.from("sada_vw_arquivos_ente")
+    .select("cnpj_orgao, tipo, importado, linhas, ano_inicio, ano_fim, ultima_importacao");
+
+  const [recuperacao, estoqueAno, arrecAno, ranking, devedores, pendentes, arquivos] = await Promise.all([
     // Base PRINCIPAL nos dois lados. O campo `total` (com encargos) só existe
     // em parte das safras — somá-lo descartava silenciosamente o resto.
     // `arrecadado_caixa` é o valor efetivamente recebido, com encargos.
@@ -62,6 +70,7 @@ export async function GET(req: NextRequest) {
     // Fila de vínculo: nunca filtrada por cliente — são justamente os CNPJs
     // que ainda não pertencem a nenhum.
     sb.from("sada_entes_pendentes").select("cnpj_orgao"),
+    entes ? qArquivos.in("cnpj_orgao", entes) : qArquivos,
   ]);
 
   const err = [recuperacao, estoqueAno, arrecAno, ranking, devedores, pendentes].find((r) => r.error);
@@ -132,5 +141,19 @@ export async function GET(req: NextRequest) {
     recuperacaoPorTributo,
     rankingTributos,
     topDevedores,
+    // Falha aqui NÃO derruba o dashboard: a view é nova, e num banco que
+    // ainda não recebeu a migração o resto continua valendo. A tela trata
+    // `null` como "não sei", e não como "está tudo entregue".
+    arquivos: arquivos.error
+      ? null
+      : resumirArquivos((arquivos.data ?? []).map((r) => ({
+          cnpjOrgao: String(r.cnpj_orgao),
+          tipo: r.tipo as TipoSada,
+          importado: r.importado === true,
+          linhas: num(r.linhas),
+          anoInicio: r.ano_inicio === null ? null : num(r.ano_inicio),
+          anoFim: r.ano_fim === null ? null : num(r.ano_fim),
+          ultimaImportacao: r.ultima_importacao ? String(r.ultima_importacao) : null,
+        }))),
   }, { headers: CACHE_LEITURA });
 }

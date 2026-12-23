@@ -3,6 +3,7 @@ import { analisarQualidade, mapearLinha, TIPOS_SADA, TipoSada } from "../lib/sad
 import {
   compilarMapa, MAPA_PADRAO, sugerirMapa, compilarValores, parseData, numero,
   camposDoTipo, podeDispensar, validarMapa, degraus, ehCascata, aplicarNaCascata,
+  situacaoCanonica, padronizarSituacao, SITUACOES,
   type Mapa, type RegraMapa,
 } from "../lib/sada/depara";
 
@@ -42,8 +43,21 @@ for (const tipo of TIPOS_SADA) {
   });
   ok(`${tipo}: ${chaves.length} campos idênticos`, difs.length === 0,
     difs.map((k) => `${k}: ${JSON.stringify(esperado[k])} != ${JSON.stringify((obtido as Record<string, unknown>)[k])}`).join(" | "));
-  ok(`${tipo}: sem campo obrigatório faltando`, c.faltando.length === 0, c.faltando.join(","));
+  // O layout posicional histórico NÃO traz data de lançamento na dívida
+  // ativa, que passou a ser obrigatória. É de propósito que ele deixou de
+  // bastar: ente sem mapa cadastrado é barrado com a mensagem do campo que
+  // falta, em vez de importar por posição uma carteira sem lançamento.
+  const esperadoFaltando = tipo === "divida_ativa" ? "mes_lancto,ano_lancto" : "";
+  ok(`${tipo}: campos obrigatórios faltando no layout histórico`,
+    c.faltando.join(",") === esperadoFaltando, c.faltando.join(","));
 }
+
+/** Layout histórico da dívida ativa + a data de lançamento que ele não tem. */
+const DA_COMPLETO = {
+  ...MAPA_PADRAO.divida_ativa,
+  mes_lancto: { origem: 13 },
+  ano_lancto: { origem: 14 },
+};
 
 // ---------------------------------------------------------------------
 // 2. Auto-detecção por cabeçalho
@@ -170,7 +184,7 @@ ok("campo ano so existe no modo de coluna",
 ok("ano nao pode ser dispensado", !podeDispensar("ano") && podeDispensar("sigla"));
 
 // Sem a coluna de sigla, o mapa e invalido...
-const mapaSemSigla = { ...MAPA_PADRAO.divida_ativa } as Record<string, unknown>;
+const mapaSemSigla = { ...DA_COMPLETO } as Record<string, unknown>;
 delete mapaSemSigla.sigla;
 const semDispensa = validarMapa("divida_ativa", mapaSemSigla as never);
 ok("sem sigla o mapa e recusado", !semDispensa.ok, semDispensa.erros.join(" "));
@@ -183,14 +197,14 @@ ok("dispensa vira aviso, nao silencio",
   comDispensa.avisos.join(" "));
 
 // No modo de coluna o ano e obrigatorio: mapa sem ele nao passa.
-const semColunaDeAno = validarMapa("divida_ativa", MAPA_PADRAO.divida_ativa, {
+const semColunaDeAno = validarMapa("divida_ativa", DA_COMPLETO, {
   abasModo: "ano_na_coluna",
 });
 ok("modo de coluna exige o campo ano", !semColunaDeAno.ok, semColunaDeAno.erros.join(" "));
 
 const comColunaDeAno = validarMapa(
   "divida_ativa",
-  { ...MAPA_PADRAO.divida_ativa, ano: { origem: 7 } },
+  { ...DA_COMPLETO, ano: { origem: 7 } },
   { abasModo: "ano_na_coluna" },
 );
 ok("com a coluna mapeada o mapa passa", comColunaDeAno.ok, comColunaDeAno.erros.join(" "));
@@ -339,12 +353,12 @@ ok("ehCascata distingue", ehCascata({ cascata: [] }) && !ehCascata({ origem: "X"
 
 // Validacao
 const cascVazia = validarMapa("divida_ativa", {
-  ...MAPA_PADRAO.divida_ativa, cnpj_cpf: { cascata: [] },
+  ...DA_COMPLETO, cnpj_cpf: { cascata: [] },
 } as never);
 ok("cascata sem degrau e erro", !cascVazia.ok, JSON.stringify(cascVazia.erros));
 
 const constNoMeio = validarMapa("divida_ativa", {
-  ...MAPA_PADRAO.divida_ativa,
+  ...DA_COMPLETO,
   cnpj_cpf: { cascata: [{ constante: "X" }, { origem: "DOC" }] },
 } as never);
 ok("constante fora do fim avisa",
@@ -352,20 +366,20 @@ ok("constante fora do fim avisa",
   JSON.stringify(constNoMeio.avisos));
 
 const repetida = validarMapa("divida_ativa", {
-  ...MAPA_PADRAO.divida_ativa,
+  ...DA_COMPLETO,
   cnpj_cpf: { cascata: [{ origem: "DOC" }, { origem: "doc" }] },
 } as never);
 ok("origem repetida avisa",
   repetida.avisos.some((a) => a.includes("repete")), JSON.stringify(repetida.avisos));
 
 const cascOk = validarMapa("divida_ativa", {
-  ...MAPA_PADRAO.divida_ativa,
+  ...DA_COMPLETO,
   cnpj_cpf: { cascata: [{ origem: "CPF_CNPJ" }, { origem: "DOC" }] },
 } as never);
 ok("cascata boa passa", cascOk.ok, JSON.stringify(cascOk.erros));
 
 const cascOrigemVazia = validarMapa("divida_ativa", {
-  ...MAPA_PADRAO.divida_ativa,
+  ...DA_COMPLETO,
   cnpj_cpf: { cascata: [{ origem: "  " }] },
 } as never);
 ok("degrau com origem vazia e erro", !cascOrigemVazia.ok);
@@ -440,6 +454,114 @@ const compMontada = compilarMapa("divida_ativa", {
 } as Mapa, ["SEQ", "SIGLA", "CPF_CNPJ", "DOC_CONTRIB"]);
 ok("cascata montada no editor funciona",
   compMontada.aplicar(["1", "IPTU", "", "222"]).cnpj_cpf === "222");
+
+// ---------------------------------------------------------------------
+// Obrigatorios por tipo de arquivo
+//
+//   divida ativa   CPF/CNPJ, situacao, vencimento, lancamento e valor
+//   lancamentos    CPF/CNPJ, data de lancamento e valor
+//   recebimentos   CPF/CNPJ, vencimento e valor (pago por definicao)
+// A sigla ja era obrigatoria em todos e segue sendo.
+// ---------------------------------------------------------------------
+console.log("\nobrigatorios por tipo");
+
+const obrig = (tipo: TipoSada) =>
+  camposDoTipo(tipo).filter((c) => c.obrigatorio).map((c) => c.campo).sort().join(",");
+
+ok("divida ativa", obrig("divida_ativa") ===
+  "ano_lancto,ano_venc,cnpj_cpf,fase,mes_lancto,mes_venc,sigla,valor", obrig("divida_ativa"));
+ok("lancamentos", obrig("lancamentos") ===
+  "cnpj_cpf,exercicio,mes_lancto,sigla,valor", obrig("lancamentos"));
+ok("recebimentos", obrig("recebimentos") ===
+  "ano_venc,cnpj_cpf,mes_venc,sigla,totaldam,valor", obrig("recebimentos"));
+ok("recebimentos de divida ativa", obrig("recebimentos_da") === obrig("recebimentos"));
+
+// O DIA nunca bloqueia: ha sistema que exporta a competencia e nao a data.
+const recomendados = (tipo: TipoSada) =>
+  camposDoTipo(tipo).filter((c) => c.recomendado).map((c) => c.campo).sort().join(",");
+ok("dia do vencimento e do lancamento so avisam",
+  recomendados("divida_ativa") === "dia_lancto,dia_venc,sequencia", recomendados("divida_ativa"));
+
+// Sem CPF/CNPJ mapeado, o mapa nao passa — em nenhum tipo.
+for (const tipo of TIPOS_SADA) {
+  const semDoc = { ...(tipo === "divida_ativa" ? DA_COMPLETO : MAPA_PADRAO[tipo]) } as Record<string, unknown>;
+  delete semDoc.cnpj_cpf;
+  ok(`${tipo}: sem CPF/CNPJ o mapa e recusado`, !validarMapa(tipo, semDoc as never).ok);
+}
+
+// Uma coluna de data completa alimenta dia, mes e ano de uma vez — nos dois
+// pares de data da divida ativa.
+const cabDatas = ["SEQ", "TRIBUTO", "CPF_CNPJ", "SITUACAO", "DATA_VENCIMENTO", "DATA_LANCAMENTO", "VALOR"];
+const sugDatas = sugerirMapa("divida_ativa", cabDatas);
+const regra = (c: string) => JSON.stringify(sugDatas[c] ?? null);
+ok("vencimento: dia", regra("dia_venc") === JSON.stringify({ origem: "DATA_VENCIMENTO", transform: "data_dia" }), regra("dia_venc"));
+ok("vencimento: mes", regra("mes_venc") === JSON.stringify({ origem: "DATA_VENCIMENTO", transform: "data_mes" }), regra("mes_venc"));
+ok("vencimento: ano", regra("ano_venc") === JSON.stringify({ origem: "DATA_VENCIMENTO", transform: "data_ano" }), regra("ano_venc"));
+ok("lancamento: dia", regra("dia_lancto") === JSON.stringify({ origem: "DATA_LANCAMENTO", transform: "data_dia" }), regra("dia_lancto"));
+ok("lancamento: ano", regra("ano_lancto") === JSON.stringify({ origem: "DATA_LANCAMENTO", transform: "data_ano" }), regra("ano_lancto"));
+ok("o mapa sugerido para esse cabecalho e valido",
+  validarMapa("divida_ativa", sugDatas).ok, validarMapa("divida_ativa", sugDatas).erros.join(" "));
+
+const compDatas = compilarMapa("divida_ativa", sugDatas, cabDatas);
+const linhaData = compDatas.aplicar(["9", "IPTU", "123", "Pago", "15/03/2019", "02/01/2019", "100,50"]);
+ok("data completa vira dia/mes/ano",
+  linhaData.dia_venc === 15 && linhaData.mes_venc === 3 && linhaData.ano_venc === 2019
+    && linhaData.dia_lancto === 2 && linhaData.mes_lancto === 1 && linhaData.ano_lancto === 2019,
+  JSON.stringify(linhaData));
+
+// ---------------------------------------------------------------------
+// Situacao: conjunto fixo
+// ---------------------------------------------------------------------
+console.log("\nsituacao padronizada");
+
+ok("grafias da mesma palavra viram o canonico",
+  situacaoCanonica("pago") === "PAGO" && situacaoCanonica("Quitada") === "PAGO"
+    && situacaoCanonica("Em Aberto") === "EM ABERTO" && situacaoCanonica("ABERTO") === "EM ABERTO"
+    && situacaoCanonica("parcelado") === "PARCELADO" && situacaoCanonica("Cancelada") === "CANCELADO");
+// O que exige INTERPRETAR nao e adivinhado: "prescrito" e cancelado? Quem
+// decide e uma pessoa, no DE/PARA de valores.
+ok("o que exige interpretacao nao e adivinhado",
+  situacaoCanonica("PRESCRITO") === null && situacaoCanonica("Ajuizado") === null
+    && situacaoCanonica("Pg") === null && situacaoCanonica("") === null && situacaoCanonica(null) === null);
+// Valor desconhecido passa COMO VEIO: virar nulo esconderia o problema da
+// regra de qualidade, que precisa dele para acusar.
+ok("desconhecido nao vira nulo", padronizarSituacao("SUSPENSO") === "SUSPENSO");
+ok("conhecido vira canonico", padronizarSituacao("paga") === "PAGO");
+ok("conjunto fixo", SITUACOES.join("|") === "PAGO|EM ABERTO|PARCELADO|CANCELADO");
+
+const base3 = { ano: 2024, sequencia: 1, sigla: "IPTU", cnpj_cpf: "123", inscricao: "I", valor: 10, total: 12,
+  mes_venc: 3, ano_venc: 2020, mes_lancto: 1, ano_lancto: 2020 };
+const qual = (fase: unknown) => analisarQualidade("divida_ativa",
+  [{ ano: 2024, registros: [{ ...base3, fase }] }]);
+const temBloqueio = (rel: ReturnType<typeof analisarQualidade>, cod: string) =>
+  rel.achados.some((a) => a.codigo === cod && a.severidade === "bloqueio");
+ok("situacao fora do padrao BLOQUEIA", temBloqueio(qual("SUSPENSO"), "situacao_fora_do_padrao"));
+// As QUATRO, uma a uma: a lista aceita pela regra de qualidade e repetida em
+// ./import (para aquele modulo nao depender deste), e este laco e o que
+// impede as duas de divergirem em silencio.
+ok("toda situacao canonica passa na qualidade",
+  SITUACOES.every((sit) => !qual(sit).achados.some((a) => a.codigo.startsWith("situacao"))));
+// Vazio e dado ruim do ente, nao mapeamento que falta: avisa e deixa importar.
+ok("situacao vazia so avisa",
+  qual(null).achados.some((a) => a.codigo === "situacao_vazia" && a.severidade === "aviso")
+    && !temBloqueio(qual(null), "situacao_fora_do_padrao"));
+
+// Recebimento e pago por definicao: sem coluna, grava PAGO; com coluna, vale
+// a coluna.
+const recSemFase = { ...MAPA_PADRAO.recebimentos } as Record<string, unknown>;
+delete recSemFase.fase;
+const compRec = compilarMapa("recebimentos", recSemFase as never, []);
+ok("recebimento sem coluna de situacao grava PAGO",
+  compRec.aplicar(LINHAS.recebimentos).fase === "PAGO" && compRec.cobertos.includes("fase"));
+ok("divida ativa NAO tem padrao: sem coluna, falta",
+  compilarMapa("divida_ativa", (() => { const m = { ...DA_COMPLETO } as Record<string, unknown>; delete m.fase; return m as never; })(), [])
+    .faltando.includes("fase"));
+
+// Vencimento invalido avisa, nao bloqueia.
+const relVenc = analisarQualidade("divida_ativa",
+  [{ ano: 2024, registros: [{ ...base3, fase: "PAGO", mes_venc: 13 }] }]);
+ok("mes 13 no vencimento avisa",
+  relVenc.achados.some((a) => a.codigo === "vencimento_invalido" && a.severidade === "aviso"));
 
 // ---------------------------------------------------------------------
 console.log(falhas === 0 ? "\nTUDO OK" : `\n${falhas} FALHA(S)`);

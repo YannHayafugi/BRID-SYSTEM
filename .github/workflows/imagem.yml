@@ -48,6 +48,7 @@ jobs:
       - name: Testes do módulo
         run: |
           npm run teste-prazo
+          npm run sada:teste-arquivos
           npm run sada:teste-monotonia
           npm run sada:teste-inscricao
           npm run sada:teste-debenture

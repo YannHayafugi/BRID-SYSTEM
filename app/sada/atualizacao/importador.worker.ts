@@ -32,6 +32,7 @@ import {
 import {
   compilarMapa,
   compilarValores,
+  padronizarSituacao,
   type AbaEscolhida,
   type AbasModo,
   type Mapa,
@@ -84,7 +85,7 @@ const avisar = (m: DoWorker) => (self as unknown as Worker).postMessage(m);
 function traduzir(aba: AbaLida, linha: unknown[]): Record<string, unknown> {
   const reg = aba.compilado.aplicar(linha);
   if ("sigla" in reg) reg.sigla = valores.aplicar("sigla", reg.sigla);
-  if ("fase" in reg) reg.fase = valores.aplicar("fase", reg.fase);
+  if ("fase" in reg) reg.fase = padronizarSituacao(valores.aplicar("fase", reg.fase));
   reg.cnpj_orgao = cnpjAtual;
   // Em "ano_na_coluna" o ano ja veio do mapa, linha a linha: sobrescrever aqui
   // era justamente o que obrigava todo arquivo a ser organizado por ano.

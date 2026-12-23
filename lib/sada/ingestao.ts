@@ -36,6 +36,7 @@ import {
 import {
   compilarMapa,
   compilarValores,
+  padronizarSituacao,
   MAPA_PADRAO,
   type AbaEscolhida,
   type AbasModo,
@@ -155,7 +156,7 @@ export async function lerArquivo(
   const traduzir = (compilado: MapaCompilado, linha: unknown[], anoDaAba: number | null) => {
     const reg = compilado.aplicar(linha);
     if ("sigla" in reg) reg.sigla = valores.aplicar("sigla", reg.sigla);
-    if ("fase" in reg) reg.fase = valores.aplicar("fase", reg.fase);
+    if ("fase" in reg) reg.fase = padronizarSituacao(valores.aplicar("fase", reg.fase));
     reg.cnpj_orgao = cnpj;
     if (anoDaAba !== null) reg.ano = anoDaAba;
     return reg;
@@ -309,20 +310,22 @@ async function lerXlsx(
 const COLUNAS: Record<TipoSada, string[]> = {
   divida_ativa: [
     "importacao_id", "cnpj_orgao", "ano", "sequencia", "sigla", "inscricao", "cnpj_cpf",
-    "descricao", "fase", "mes_venc", "ano_venc", "valor", "atualizacao", "juros", "multa", "total",
+    "descricao", "fase", "dia_venc", "mes_venc", "ano_venc",
+    "dia_lancto", "mes_lancto", "ano_lancto",
+    "valor", "atualizacao", "juros", "multa", "total",
   ],
   lancamentos: [
     "importacao_id", "cnpj_orgao", "ano", "sequencia", "sigla", "inscricao", "cnpj_cpf",
-    "descricao", "fase", "mes_lancto", "exercicio", "valor",
+    "descricao", "fase", "dia_lancto", "mes_lancto", "exercicio", "valor",
   ],
   recebimentos: [
     "importacao_id", "cnpj_orgao", "ano", "sequencia", "sigla", "inscricao", "cnpj_cpf",
-    "descricao", "fase", "data_contrato", "mes_venc", "ano_venc", "valor", "vlam", "vljm",
+    "descricao", "fase", "data_contrato", "dia_venc", "mes_venc", "ano_venc", "valor", "vlam", "vljm",
     "vlmm", "vldesc", "vlel", "totaldam", "mes_arrec", "ano_arrec",
   ],
   recebimentos_da: [
     "importacao_id", "cnpj_orgao", "ano", "sequencia", "sigla", "inscricao", "cnpj_cpf",
-    "descricao", "fase", "data_contrato", "mes_venc", "ano_venc", "valor", "vlam", "vljm",
+    "descricao", "fase", "data_contrato", "dia_venc", "mes_venc", "ano_venc", "valor", "vlam", "vljm",
     "vlmm", "vldesc", "vlel", "totaldam", "mes_arrec", "ano_arrec",
   ],
 };
