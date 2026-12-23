@@ -15,6 +15,19 @@ services:
   api-gw:
     ports: !override
       - "127.0.0.1:8000:8000"
+    # `api.localhost` é o endereço da API enquanto não há domínio. O navegador
+    # resolve qualquer *.localhost para a própria máquina (onde está o túnel
+    # SSH); este apelido faz o MESMO nome resolver para o gateway dentro da
+    # rede do Docker, que é de onde o servidor do app chama a API. Um endereço
+    # só, válido nos dois lados — `localhost` puro não serve, porque dentro do
+    # container ele é o próprio container. `envoy` e `kong` são os apelidos do
+    # compose oficial, repetidos porque a lista pode ser substituída na mescla.
+    networks:
+      default:
+        aliases:
+          - envoy
+          - kong
+          - api.localhost
 
   # O pooler publica o Postgres em 5432 e 6543 para o mundo, por padrão.
   supavisor:
