@@ -24,8 +24,10 @@ services:
   db:
     # Acesso direto ao banco, só pelo localhost do servidor — é por aqui que
     # entram pg_restore e ferramentas de administração, via túnel SSH.
+    # 5434, e não 5433: no servidor a 5433 já é do banco de outro sistema.
+    # Achado no primeiro boot — por isso é variável, não número fixo.
     ports:
-      - "127.0.0.1:5433:5432"
+      - "${DB_BIND:-127.0.0.1:5434}:5432"
     # `command` NÃO é mesclado, é substituído: as duas primeiras opções são
     # as do compose oficial e têm de continuar aqui. As demais dimensionam a
     # memória — os padrões do Postgres servem para máquina pequena e fazem o

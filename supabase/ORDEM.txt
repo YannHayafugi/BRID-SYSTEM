@@ -6,7 +6,14 @@
 # regras, e as permissoes vem por ultimo porque valem sobre tudo o que existe.
 # Linhas em branco e iniciadas por # sao ignoradas.
 
-# Esqueleto
+# Partida de um banco VAZIO. E o unico arquivo que cria gp_oficios,
+# gp_feedbacks e gp_solicitacoes_exclusao (reconstruidas a partir do codigo:
+# o DDL original nunca esteve no repositorio) e o bucket do Storage. Sem ele
+# o schema-unificado.sql para na primeira referencia a gp_oficios.
+# Nao apaga nada; num banco que ja tem as tabelas, passa batido.
+recriar-schema.sql
+
+# Esqueleto (traz o que mudou depois que o arquivo de partida foi gerado)
 schema-unificado.sql
 gp-profiles-superadmin.sql
 sada-schema.sql

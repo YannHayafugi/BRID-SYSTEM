@@ -49,7 +49,6 @@ const ORDEM = readFileSync(join(PASTA, "ORDEM.txt"), "utf8")
  * do fim não virar ruído que todo mundo aprende a ignorar.
  */
 const FORA = new Map([
-  ["recriar-schema.sql", "destrutivo — recria o esquema do zero, é ferramenta de emergência"],
   ["migracao-sada-clientes-e-qualidade.sql", "já incorporado ao sada-schema.sql"],
   ["migracao-sada-cnpj-e-mapas.sql", "já incorporado ao sada-schema.sql"],
   ["consulta-cnpj.sql", "consulta avulsa, não é migração"],
