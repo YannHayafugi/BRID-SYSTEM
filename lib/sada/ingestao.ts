@@ -23,7 +23,7 @@ import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ExcelJS from "exceljs";
-import { Client } from "pg";
+import { novoClienteSada } from "./banco";
 import { from as copyFrom } from "pg-copy-streams";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import {
@@ -391,13 +391,8 @@ export async function abrirGravador(tipo: TipoSada, importacaoId: number): Promi
     };
   }
 
-  const cliente = new Client({
-    connectionString: process.env.SADA_DB_URL,
-    // O Supabase exige TLS; o certificado é da cadeia própria deles, então
-    // não validamos a CA — a conexão continua cifrada.
-    ssl: { rejectUnauthorized: false },
-    application_name: "sada-ingestao",
-  });
+  // TLS ou não: quem decide é a URL — ver lib/sada/banco.ts.
+  const cliente = novoClienteSada("sada-ingestao");
   await cliente.connect();
 
   return {

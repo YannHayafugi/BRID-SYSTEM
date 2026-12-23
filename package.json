@@ -16,6 +16,7 @@
     "sada:teste-depara": "tsx scripts/sada-depara-teste.ts",
     "sada:teste-previsao": "tsx scripts/sada-previsao-teste.ts",
     "teste-prazo": "tsx scripts/prazo-teste.ts",
+    "sada:teste-status": "tsx scripts/sada-status-teste.ts",
     "sada:teste-arquivos": "tsx scripts/sada-arquivos-teste.ts",
     "sada:teste-monotonia": "tsx scripts/sada-monotonia-teste.ts",
     "sada:teste-inscricao": "tsx scripts/sada-inscricao-teste.ts",

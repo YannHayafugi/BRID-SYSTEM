@@ -39,7 +39,10 @@ services:
       SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:?rode utils/add-new-auth-keys.sh no diretorio do Supabase}
       # Conexão DIRETA ao Postgres pela rede interna do Docker, para o COPY
       # da importação de planilha. `db` é o nome do serviço no compose deles.
-      SADA_DB_URL: postgres://postgres:${POSTGRES_PASSWORD:?}@db:5432/postgres
+      # sslmode=disable: app e banco conversam pela rede interna do Docker, no
+      # mesmo servidor, e o Postgres do Supabase auto-hospedado não oferece
+      # TLS. Sem o parâmetro o app exige TLS e a conexão é recusada.
+      SADA_DB_URL: postgres://postgres:${POSTGRES_PASSWORD:?}@db:5432/postgres?sslmode=disable
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
       # Só no localhost: quem publica para fora, com TLS, é o nginx do host.

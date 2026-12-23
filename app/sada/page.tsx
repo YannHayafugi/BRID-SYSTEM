@@ -191,7 +191,8 @@ export default function SadaPage() {
             </ul>
             <p className="deb-aviso">
               Os números abaixo consideram só o que já foi importado.{" "}
-              <Link href="/sada/atualizacao">Importar o que falta →</Link>
+              <Link href="/sada/atualizacao">Importar o que falta →</Link>{" · "}
+              <Link href="/sada/status">Ver por cliente →</Link>
             </p>
           </section>
         )
