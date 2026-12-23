@@ -29,7 +29,21 @@ export async function POST(req: NextRequest) {
   const sb = getSupabaseAdmin();
 
   if (cancelar) {
-    await sb.from("sada_importacoes").delete().eq("id", importacaoId);
+    // Lote já publicado NÃO se cancela por aqui: cancelar é desistir de uma
+    // importação em andamento, e não apagar o que já está valendo. A tela
+    // chama o cancelamento quando a finalização falha, e a falha pode ter
+    // sido só da resposta, com o lote já publicado.
+    const { data: alvo, error: erroAlvo } = await sb
+      .from("sada_importacoes").select("vigente").eq("id", importacaoId).maybeSingle();
+    if (erroAlvo) return NextResponse.json({ erro: erroAlvo.message }, { status: 500 });
+    if (alvo?.vigente) {
+      return NextResponse.json(
+        { erro: "Este lote já foi publicado e não pode ser cancelado.", publicado: true },
+        { status: 409 },
+      );
+    }
+    const apagou = await sb.from("sada_importacoes").delete().eq("id", importacaoId);
+    if (apagou.error) return NextResponse.json({ erro: apagou.error.message }, { status: 500 });
     return NextResponse.json({ ok: true, cancelado: true });
   }
 

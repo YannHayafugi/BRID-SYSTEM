@@ -1185,3 +1185,40 @@ textarea {
 
 /* Tudo entregue: uma linha discreta, para não competir com os números. */
 .sada-arquivos-ok { margin: 0 0 16px; font-size: 13px; color: var(--cinza); }
+
+/* ---------- SADA · planilhas por cliente (/sada/status) ---------- */
+
+.status-filtro { display: inline-block; margin: 4px 0 16px; font-size: 14px; cursor: pointer; }
+.status-cliente { margin-bottom: 16px; }
+.status-cliente-topo {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+  gap: 12px 24px; margin-bottom: 14px;
+}
+.status-acao { display: grid; gap: 4px; justify-items: end; max-width: 340px; text-align: right; }
+.status-acao small { font-size: 12px; color: var(--cinza); }
+.status-planilhas {
+  list-style: none; margin: 0; padding: 0; display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+.status-planilha {
+  border: 1px solid var(--borda, #e3e5e8); border-left-width: 4px; border-radius: 8px;
+  padding: 10px 12px; min-width: 0;
+}
+.status-planilha.ok          { border-left-color: #2e8b57; }
+.status-planilha.com_faltas,
+.status-planilha.parcial     { border-left-color: #d98a00; }
+.status-planilha.nao_enviado { border-left-color: #c0392b; }
+.status-planilha-topo { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 10px; align-items: baseline; }
+.status-planilha .tag {
+  font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  background: #eef0f2; color: #2b2f33;
+}
+.status-planilha .tag.ok       { background: #dff3e6; color: #17603a; }
+.status-planilha .tag.aviso    { background: #fff0d1; color: #7a4d00; }
+.status-planilha .tag.bloqueio { background: #fde2de; color: #8f1d12; }
+.status-linha, .status-qualidade { margin: 6px 0 0; font-size: 13px; }
+.status-linha { color: var(--cinza); }
+.status-pct { font-size: 18px; font-weight: 700; }
+.status-campos { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--cinza); }
+.status-vinculo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; }
+.status-vinculo select { max-width: 320px; }

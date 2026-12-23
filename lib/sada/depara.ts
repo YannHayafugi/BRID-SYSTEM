@@ -535,27 +535,77 @@ function serialExcel(n: number): DataPartes | null {
   return { ano: d.getUTCFullYear(), mes: d.getUTCMonth() + 1, dia: d.getUTCDate() };
 }
 
-/** Aceita aaaa-mm-dd, dd/mm/aaaa, dd-mm-aa e serial do Excel. */
+/**
+ * Só devolve data que EXISTE no calendário.
+ *
+ * `00/00/0000`, `31/04/2024`, `29/02/2023` e `12/25/2023` (formato americano
+ * lido como dia/mês) viravam dia 0, mês 25, e seguiam até o banco, que
+ * recusava o lote inteiro com um erro que não dizia qual linha. Data que não
+ * existe é dado inválido: vira nulo aqui, a linha entra na qualidade como
+ * "ausente ou inválido", e o lote importa.
+ */
+function dataValida(d: DataPartes): DataPartes | null {
+  if (!Number.isInteger(d.ano) || d.ano < 1900 || d.ano > 2200) return null;
+  if (!Number.isInteger(d.mes) || d.mes < 1 || d.mes > 12) return null;
+  const diasNoMes = new Date(Date.UTC(d.ano, d.mes, 0)).getUTCDate();
+  if (!Number.isInteger(d.dia) || d.dia < 1 || d.dia > diasNoMes) return null;
+  return d;
+}
+
+/**
+ * Serial do Excel, só quando plausível como data. Abaixo de 10.000 (maio de
+ * 1927) é quase certamente outra coisa — um "2024" solto, por exemplo, que
+ * lido como serial virava 16/07/1905.
+ */
+function serialPlausivel(n: number): DataPartes | null {
+  return n >= 10_000 ? serialExcel(n) : null;
+}
+
+/** Aceita aaaa-mm-dd, dd/mm/aaaa, dd-mm-aa, serial do Excel e Date. */
 export function parseData(v: unknown): DataPartes | null {
   if (v === null || v === undefined) return null;
-  if (typeof v === "number") return serialExcel(v);
+  if (typeof v === "number") { const d = serialPlausivel(v); return d ? dataValida(d) : null; }
+  // O leitor do servidor entrega célula de data como Date, em UTC.
+  if (v instanceof Date) {
+    if (Number.isNaN(v.getTime())) return null;
+    return dataValida({ ano: v.getUTCFullYear(), mes: v.getUTCMonth() + 1, dia: v.getUTCDate() });
+  }
 
   const s = String(v).trim();
   if (NULOS.has(s.toUpperCase())) return null;
 
   let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(s);
-  if (m) return { ano: +m[1], mes: +m[2], dia: +m[3] };
+  if (m) return dataValida({ ano: +m[1], mes: +m[2], dia: +m[3] });
 
   m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/.exec(s);
   if (m) {
     let ano = +m[3];
     if (ano < 100) ano += ano < 50 ? 2000 : 1900;
-    return { ano, mes: +m[2], dia: +m[1] };
+    return dataValida({ ano, mes: +m[2], dia: +m[1] });
   }
 
   // planilha pode trazer só o serial como string
-  if (/^\d+(\.\d+)?$/.test(s)) return serialExcel(Number(s));
+  if (/^\d+(\.\d+)?$/.test(s)) { const d = serialPlausivel(Number(s)); return d ? dataValida(d) : null; }
   return null;
+}
+
+const CAMPOS_DE_DIA = ["dia_venc", "dia_lancto"];
+const CAMPOS_DE_MES = ["mes_venc", "mes_lancto", "mes_arrec"];
+
+/**
+ * Dia e mês fora da faixa viram nulo — também quando vêm de coluna própria
+ * ("MES" = 13), caso em que não passam por `parseData`.
+ *
+ * Os dois importadores chamam isto antes de gravar. Sem isso o valor chegava
+ * ao banco, a restrição da coluna recusava, e o lote inteiro caía por causa
+ * de uma linha.
+ */
+export function sanearDatas(reg: Record<string, unknown>): Record<string, unknown> {
+  const fora = (v: unknown, max: number) =>
+    v !== null && v !== undefined && !(typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= max);
+  for (const c of CAMPOS_DE_DIA) if (c in reg && fora(reg[c], 31)) reg[c] = null;
+  for (const c of CAMPOS_DE_MES) if (c in reg && fora(reg[c], 12)) reg[c] = null;
+  return reg;
 }
 
 function iso(d: DataPartes): string {

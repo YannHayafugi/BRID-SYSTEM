@@ -34,7 +34,9 @@ function LoginForm() {
           error.message === "Invalid login credentials" ? "E-mail ou senha inválidos." : error.message
         );
       }
-      const proximo = searchParams.get("proximo") || "/";
+      // Depois de entrar, só se vai para caminho interno do próprio sistema.
+      const pedido = searchParams.get("proximo") || "/";
+      const proximo = /^\/(?![\/\\])/.test(pedido) ? pedido : "/";
       router.replace(proximo);
       router.refresh();
     } catch (err: any) {

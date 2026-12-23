@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { BarrasHorizontais, BarrasMensais } from "@/app/components/DashboardCharts";
 import PrevisaoOrcamentaria from "@/app/components/PrevisaoOrcamentaria";
-import type { ResumoArquivos } from "@/lib/sada/arquivos";
+import { ARQUIVOS_OBRIGATORIOS, type ResumoArquivos } from "@/lib/sada/arquivos";
 
 interface Dados {
   kpis: {
@@ -106,6 +106,40 @@ export default function SadaPage() {
   if (erro) return <main className="sada-wrap"><p className="erro-texto">{erro}</p></main>;
   if (!d) return null;
 
+  // Base vazia: em vez de uma tela de zeros e gráficos sem dado, diz o que o
+  // sistema espera e por onde se começa. Com cliente selecionado não entra
+  // aqui — aí o vazio é daquele cliente, e a tela normal explica.
+  if (!cliente && d.kpis.anos === null && (d.arquivos ? d.arquivos.entes === 0 : true)) {
+    return (
+      <main className="sada-wrap">
+        <header className="sada-head">
+          <div>
+            <h1>SADA — Análise de Dívida Ativa</h1>
+            <p className="sub">Estoque, arrecadação, recuperação e ranking de tributos.</p>
+          </div>
+          <Link href="/" className="landing-cta secundario">← Hub</Link>
+        </header>
+        <section className="card sada-arquivos">
+          <h2 style={{ marginTop: 0 }}>Ainda não há dados importados</h2>
+          <p className="detalhe">Todo cliente manda quatro planilhas:</p>
+          <ul className="deb-exigencias">
+            {ARQUIVOS_OBRIGATORIOS.map((a) => (
+              <li key={a.tipo}>
+                <span className="marca" aria-hidden>•</span>
+                <div><strong>{a.rotulo}</strong><small>{a.serve}</small></div>
+              </li>
+            ))}
+          </ul>
+          <p className="deb-aviso">
+            1. Cadastre o <Link href="/sada/depara">DE/PARA</Link> do ente (de qual coluna vem cada dado) ·
+            2. <Link href="/sada/atualizacao">Importe as quatro planilhas</Link> ·
+            3. Acompanhe em <Link href="/sada/status">Planilhas por cliente</Link>.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
   return (
     // Recarregando: o conteúdo anterior fica à vista, esmaecido, para a troca
     // de cliente não parecer que a tela quebrou. Continua clicável de
@@ -191,7 +225,8 @@ export default function SadaPage() {
             </ul>
             <p className="deb-aviso">
               Os números abaixo consideram só o que já foi importado.{" "}
-              <Link href="/sada/atualizacao">Importar o que falta →</Link>
+              <Link href="/sada/atualizacao">Importar o que falta →</Link>{" · "}
+              <Link href="/sada/status">Ver por cliente →</Link>
             </p>
           </section>
         )
@@ -257,6 +292,14 @@ export default function SadaPage() {
         </section>
 
         {/* Previsão orçamentária — 10 exercícios */}
+        {/* A projeção é calculada sobre a base inteira. Com um cliente
+            selecionado, o resto da tela muda e ela não — sem este aviso o
+            número de todos os entes passava por número do cliente. */}
+        {cliente && (
+          <p className="deb-aviso" role="note">
+            A previsão abaixo soma <strong>todos os entes</strong> e não segue o cliente selecionado acima.
+          </p>
+        )}
         <PrevisaoOrcamentaria />
 
         {/* Top devedores */}

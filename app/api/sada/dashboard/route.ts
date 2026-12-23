@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getProfileAtual } from "@/lib/supabase/route";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
-import { cnpjsDoFiltro } from "@/lib/sada/clientes";
+import { cnpjsDoFiltro, clienteIdValido } from "@/lib/sada/clientes";
 import { CACHE_LEITURA } from "@/lib/sada/cache";
 import { resumirArquivos } from "@/lib/sada/arquivos";
 import type { TipoSada } from "@/lib/sada/import";
@@ -26,9 +26,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ erro: "Você não tem acesso ao módulo SADA." }, { status: 403 });
   }
 
+  const clienteParam = new URL(req.url).searchParams.get("cliente");
+  if (clienteParam && !clienteIdValido(clienteParam)) {
+    return NextResponse.json({ erro: "Cliente inválido." }, { status: 400 });
+  }
+
   let cnpjs: string[] | null;
   try {
-    cnpjs = await cnpjsDoFiltro(new URL(req.url).searchParams.get("cliente"));
+    cnpjs = await cnpjsDoFiltro(clienteParam);
   } catch (e) {
     return NextResponse.json({ erro: (e as Error).message }, { status: 500 });
   }

@@ -64,5 +64,9 @@ sada-arquivos-obrigatorios.sql
 sada-deb-categoria-e-coortes.sql
 sada-deb-modelo.sql
 
+# Status das quatro planilhas por ente: o que falta em cada linha. Redefine
+# sada_refresh_mvs(), entao fica DEPOIS de todos os que a definem.
+sada-status-planilhas.sql
+
 # SEMPRE POR ULTIMO
 sempre: zz-permissoes.sql

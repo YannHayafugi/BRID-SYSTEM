@@ -49,6 +49,7 @@ jobs:
         run: |
           npm run teste-prazo
           npm run sada:teste-arquivos
+          npm run sada:teste-status
           npm run sada:teste-monotonia
           npm run sada:teste-inscricao
           npm run sada:teste-debenture
@@ -56,7 +57,7 @@ jobs:
           npm run sada:teste-tributario
           npm run sada:teste-depara
           npm run sada:teste-previsao
-          npm run sada:teste-ingestao
+          npm run sada:teste-leitura
 
       - uses: docker/setup-buildx-action@v3
 

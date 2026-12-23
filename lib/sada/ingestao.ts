@@ -23,11 +23,12 @@ import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import ExcelJS from "exceljs";
-import { Client } from "pg";
+import { novoClienteSada } from "./banco";
 import { from as copyFrom } from "pg-copy-streams";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import {
   analisarQualidade,
+  REGRAS_QUALIDADE,
   linhaVazia,
   TABELA_SADA,
   type RelatorioQualidade,
@@ -37,6 +38,7 @@ import {
   compilarMapa,
   compilarValores,
   padronizarSituacao,
+  sanearDatas,
   MAPA_PADRAO,
   type AbaEscolhida,
   type AbasModo,
@@ -150,13 +152,25 @@ export async function lerArquivo(
     // Amostra para o relatório: as regras olham linha a linha, e guardar
     // tudo seria guardar o arquivo inteiro. 50 mil linhas dão um retrato
     // honesto de um arquivo de milhões — e o custo é constante.
-    if (achados.length < 50_000) achados.push(reg);
+    // A linha que BLOQUEIA entra sempre, esteja onde estiver: um arquivo com
+    // o problema só na linha 60 mil era publicado, porque o relatório nunca
+    // chegava a vê-la.
+    if (achados.length < 50_000 || bloqueia(reg)) achados.push(reg);
   };
+
+  const regrasDeBloqueio = REGRAS_QUALIDADE[tipo].filter((r) => r.severidade === "bloqueio");
+  const bloqueia = (reg: Record<string, unknown>) => regrasDeBloqueio.some((r) => r.falha(reg));
+  // Achou linha que bloqueia: para de GRAVAR e segue só lendo, para o
+  // relatório sair completo. O lote vai ser descartado de qualquer jeito, e
+  // gravar a linha ruim faria o banco recusar com um erro que não diz o que
+  // corrigir.
+  let bloqueado = false;
 
   const traduzir = (compilado: MapaCompilado, linha: unknown[], anoDaAba: number | null) => {
     const reg = compilado.aplicar(linha);
     if ("sigla" in reg) reg.sigla = valores.aplicar("sigla", reg.sigla);
     if ("fase" in reg) reg.fase = padronizarSituacao(valores.aplicar("fase", reg.fase));
+    sanearDatas(reg);
     reg.cnpj_orgao = cnpj;
     if (anoDaAba !== null) reg.ano = anoDaAba;
     return reg;
@@ -164,8 +178,10 @@ export async function lerArquivo(
 
   const empurrar = async (reg: Record<string, unknown>) => {
     registrar(reg);
-    bloco.push(reg);
     lidas++;
+    if (!bloqueado && bloqueia(reg)) { bloqueado = true; bloco = []; }
+    if (bloqueado) return;
+    bloco.push(reg);
     if (bloco.length >= BLOCO) {
       await aoBloco(bloco);
       bloco = [];
@@ -174,6 +190,14 @@ export async function lerArquivo(
   };
 
   if (TEXTO.test(nomeArquivo)) {
+    // Arquivo de texto não tem abas, então não há "nome de aba" de onde tirar
+    // o ano. Sem esta recusa a linha seguia sem ano e o banco devolvia erro.
+    if (cfg.abasModo === "ano_no_nome") {
+      throw new Error(
+        "Arquivo de texto (CSV/TXT) não tem abas, e este ente está configurado para tirar o ano " +
+        "do nome da aba. Em DE/PARA, mude para “ano em uma coluna” e mapeie a coluna do ano.",
+      );
+    }
     await lerTexto(caminho, tipo, cfg, traduzir, empurrar, faltando, origensAusentes, registrarCobertos);
   } else {
     await lerXlsx(caminho, tipo, cfg, traduzir, empurrar, faltando, origensAusentes, registrarCobertos);
@@ -284,7 +308,7 @@ async function lerXlsx(
     let compilado: MapaCompilado | null = null;
     for await (const linha of aba) {
       // `values` do exceljs é 1-based: a posição 0 vem vazia.
-      const cels = ((linha.values as unknown[]) ?? []).slice(1);
+      const cels = ((linha.values as unknown[]) ?? []).slice(1).map(valorDaCelula);
       if (!compilado) {
         const cabecalho = cels.map((c) => String(c ?? "").trim());
         compilado = compilarMapa(tipo, cfg.mapa, cabecalho, {
@@ -391,13 +415,8 @@ export async function abrirGravador(tipo: TipoSada, importacaoId: number): Promi
     };
   }
 
-  const cliente = new Client({
-    connectionString: process.env.SADA_DB_URL,
-    // O Supabase exige TLS; o certificado é da cadeia própria deles, então
-    // não validamos a CA — a conexão continua cifrada.
-    ssl: { rejectUnauthorized: false },
-    application_name: "sada-ingestao",
-  });
+  // TLS ou não: quem decide é a URL — ver lib/sada/banco.ts.
+  const cliente = novoClienteSada("sada-ingestao");
   await cliente.connect();
 
   return {
@@ -539,6 +558,19 @@ export async function importarArquivo(opcoes: {
       };
     }
 
+    // Nenhuma linha lida: quase sempre é aba com nome que não é ano, ou
+    // arquivo só com cabeçalho. Publicar um lote vazio aposentaria os lotes
+    // bons do ente e zeraria o dashboard dele, sem erro nenhum.
+    if (linhas === 0) {
+      await sb.from("sada_importacoes").delete().eq("id", importacaoId);
+      return {
+        importacaoId: null, linhas, anos, relatorio, via: gravador.via,
+        descartado: true,
+        motivo: "Nenhuma linha foi lida do arquivo. Confira se as abas têm o nome esperado " +
+          "(o ano, ou as abas escolhidas no DE/PARA) e se há dados abaixo do cabeçalho. Nada foi alterado.",
+      };
+    }
+
     if (relatorio.temBloqueio) {
       await sb.from("sada_importacoes").delete().eq("id", importacaoId);
       return {
@@ -551,10 +583,13 @@ export async function importarArquivo(opcoes: {
     const anoInicio = anos.length ? anos[0] : null;
     const anoFim = anos.length ? anos[anos.length - 1] : null;
 
-    await sb
+    // Cada passo da publicação é conferido. Erro aqui cai no `catch`, que
+    // apaga o lote novo — os antigos continuam vigentes e nada fica pela metade.
+    const publicar = await sb
       .from("sada_importacoes")
       .update({ linhas_importadas: linhas, ano_inicio: anoInicio, ano_fim: anoFim, vigente: true })
       .eq("id", importacaoId);
+    if (publicar.error) throw new Error(`Não foi possível publicar o lote: ${publicar.error.message}`);
 
     // Aposenta só os lotes que cobrem os mesmos anos — importar 2025 não pode
     // derrubar o lote que contém 2015–2024.
@@ -569,9 +604,17 @@ export async function importarArquivo(opcoes: {
         `and(ano_inicio.lte.${anoFim},ano_fim.gte.${anoInicio}),ano_inicio.is.null,ano_fim.is.null`,
       );
     }
-    await aposentar;
+    const aposentou = await aposentar;
+    if (aposentou.error) {
+      throw new Error(`Não foi possível substituir os lotes anteriores: ${aposentou.error.message}`);
+    }
 
-    await sb.rpc("sada_refresh_mvs");
+    // O dado já está publicado; se só a atualização dos painéis falhar, a
+    // importação valeu — mas isso fica registrado, e não em silêncio.
+    const refresh = await sb.rpc("sada_refresh_mvs");
+    if (refresh.error) {
+      console.error("[sada] refresh das materializadas falhou depois da importação:", refresh.error.message);
+    }
 
     return { importacaoId, linhas, anos, relatorio, via: gravador.via, descartado: false };
   } catch (e) {
@@ -579,4 +622,24 @@ export async function importarArquivo(opcoes: {
     await sb.from("sada_importacoes").delete().eq("id", importacaoId);
     throw e;
   }
+}
+
+/**
+ * O valor de uma célula como a planilha o MOSTRA.
+ *
+ * O leitor entrega objeto em vários casos, e tratá-lo como texto dava errado
+ * em silêncio: coluna "Total" calculada por fórmula virava nulo, e texto com
+ * formatação parcial virava "[object Object]".
+ */
+export function valorDaCelula(v: unknown): unknown {
+  if (v === null || v === undefined || typeof v !== "object" || v instanceof Date) return v;
+  const o = v as Record<string, unknown>;
+  if ("error" in o) return null;                                   // #N/A, #DIV/0!…
+  if ("result" in o) return valorDaCelula(o.result);               // fórmula: o resultado
+  if ("formula" in o || "sharedFormula" in o) return null;         // fórmula sem resultado gravado
+  if (Array.isArray(o.richText)) {
+    return (o.richText as { text?: unknown }[]).map((p) => String(p.text ?? "")).join("");
+  }
+  if ("text" in o) return valorDaCelula(o.text);                   // hiperlink
+  return null;
 }

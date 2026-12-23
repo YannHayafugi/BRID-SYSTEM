@@ -573,6 +573,8 @@ export default function DeParaPage() {
           nomeAnterior: nomeSalvo || null,
           // No modo de coluna a lista é opcional: vazia = todas as abas.
           abas: abasModo === "ano_no_nome" ? null : abasEscolhidas,
+          // O servidor só usa na criação; em mapa existente a dispensa é do PATCH.
+          camposOpcionais,
           observacao: observacao.trim() || null,
         }),
       });
@@ -720,6 +722,9 @@ export default function DeParaPage() {
       ? Array.from(new Set([...camposOpcionais, campo]))
       : camposOpcionais.filter((c) => c !== campo);
     setErro("");
+    // Mapa ainda não salvo: não há linha no banco para alterar. A dispensa
+    // fica na tela e é gravada junto com o mapa.
+    if (ehPadrao) { setCamposOpcionais(novos); return; }
     try {
       const r = await fetch("/api/sada/depara", {
         method: "PATCH",
@@ -1074,10 +1079,13 @@ export default function DeParaPage() {
                           <span className="tag aviso" style={{ marginLeft: 6 }}>recomendado</span>
                         )}
                         <br /><small>{def.campo}</small>
-                        {/* Só admin/superadmin, só em mapa já salvo e só em
-                            campo que admite dispensa (o ano nunca admite). */}
+                        {/* Só admin/superadmin e só em campo que admite
+                            dispensa (o ano nunca admite). Em mapa ainda não
+                            salvo a marca fica na tela e vai junto ao salvar:
+                            é o que permite cadastrar a planilha que não tem
+                            uma coluna obrigatória. */}
                         {podeDispensarAqui && podeDispensar(def.campo)
-                          && (def.obrigatorio || dispensados.has(def.campo)) && !ehPadrao && (
+                          && (def.obrigatorio || dispensados.has(def.campo)) && (
                           <label className="detalhe" style={{ display: "block", marginTop: 4 }}>
                             <input
                               type="checkbox"

@@ -98,6 +98,7 @@ export default function BarraUsuario() {
     ? [
         [
           { href: "/sada", rotulo: "Dashboard", exact: true },
+          { href: "/sada/status", rotulo: "Planilhas" },
           { href: "/sada/qualidade", rotulo: "Qualidade" },
           { href: "/sada/validacao", rotulo: "Validação" },
           { href: "/sada/completude", rotulo: "Completude" },
