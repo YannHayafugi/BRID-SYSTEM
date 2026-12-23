@@ -7,7 +7,7 @@
 import {
   montarPainel, planejarCopia, principalDe, resumirTipo, type MapaDoPainel,
 } from "../lib/sada/depara-painel";
-import { sugerirMapa, type Mapa } from "../lib/sada/depara";
+import { escolherAbaDeReferencia, sugerirMapa, type Mapa, type PreviaDeAba } from "../lib/sada/depara";
 import { ateUltimaLinha, decodificarTexto, previaDeTexto } from "../lib/sada/texto";
 
 let falhas = 0;
@@ -103,5 +103,30 @@ conferir("prévia: pedaço cortado no meio de uma letra continua UTF-8",
   previaDeTexto(decodificarTexto(ateUltimaLinha(cortado))).amostra, [["2016", "AÇÃO"]]);
 conferir("prévia: Windows-1252", previaDeTexto(decodificarTexto(Buffer.from("a;b\nAÇÃO;1\n", "latin1"))).amostra, [["AÇÃO", "1"]]);
 
+// --- Aba de referência: a que mais casa, não a primeira ---------------------
+// Arquivo de recebimentos de dívida ativa com resumos na frente e os dados no
+// fim, como os entes mandam.
+const RESUMO: PreviaDeAba = { nome: "Resumo anual", cabecalho: ["", "", "Mês", ""], amostra: [["", "Total", "Janeiro", 10]] };
+const CAB_REC = ["ANO_INSCRICAO", "MES_PAGTO", "ANO_PAGTO", "CODIGO_DIVIDA", "RECEITA", "SUM(VLR_RECEBIDO)", "SUM(QTDE_CADASTRO)", "DOCUMENTO", ""];
+const DADOS: PreviaDeAba = {
+  nome: "14-21", cabecalho: CAB_REC,
+  amostra: [[1991, "01", "2014", 836, "DIVIDA ATIVA DO I.P.T.U.", 12.87, 1, "12345678909", "Imobiliário"]],
+};
+conferir("referência: a aba de dados vence o resumo que vem antes",
+  escolherAbaDeReferencia("recebimentos_da", "ano_no_nome", [RESUMO, DADOS, { ...DADOS, nome: "22-25" }]), 1);
+conferir("referência: abas iguais, fica a primeira",
+  escolherAbaDeReferencia("recebimentos_da", "ano_no_nome", [DADOS, { ...DADOS, nome: "22-25" }]), 0);
+conferir("referência: uma aba só", escolherAbaDeReferencia("lancamentos", "ano_no_nome", [RESUMO]), 0);
+
+const sugRec = sugerirMapa("recebimentos_da", CAB_REC, "ano_na_coluna", DADOS.amostra);
+conferir("sugestão: o ano é a safra de inscrição", sugRec.ano, { origem: "ANO_INSCRICAO" });
+conferir("sugestão: a safra não vira a inscrição do imóvel", sugRec.inscricao, undefined);
+conferir("sugestão: o recebido é o total do DAM", sugRec.totaldam, { origem: "SUM(VLR_RECEBIDO)" });
+conferir("sugestão: receita, documento e arrecadação",
+  [sugRec.sigla, sugRec.cnpj_cpf, sugRec.mes_arrec, sugRec.ano_arrec],
+  [{ origem: "RECEITA" }, { origem: "DOCUMENTO" }, { origem: "MES_PAGTO" }, { origem: "ANO_PAGTO" }]);
+conferir("sugestão: quantidade e código da receita ficam de fora",
+  Object.values(sugRec).some((r) => ["SUM(QTDE_CADASTRO)", "CODIGO_DIVIDA"].includes(String((r as { origem?: unknown }).origem))), false);
+
 if (falhas > 0) { console.error(`\n${falhas} divergência(s).`); process.exit(1); }
-console.log("OK — principal, estado por tipo, painel, plano de cópia, sugestão pelo conteúdo e prévia de texto conferem.");
+console.log("OK — principal, estado por tipo, painel, plano de cópia, sugestão pelo conteúdo, aba de referência e prévia de texto conferem.");
