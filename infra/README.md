@@ -1,266 +1,321 @@
-# Migração para a Hostinger — plano de ação
+# Migração para a Hostinger — passo a passo
 
-Sair da Vercel + Supabase Cloud e passar o sistema inteiro para **um VPS da
-Hostinger em São Paulo**, com Supabase auto-hospedado.
+Tirar o BRID-SYSTEM da Vercel + Supabase Cloud e rodá-lo no VPS, **seguindo o
+padrão que o servidor já tem** (o do Gerador de Propostas, migrado em julho):
+usuário `deployer`, código em `/var/local/apps`, tudo em Docker, **nginx do
+host como proxy** com certbot, deploy por `git pull` e `docker compose up`.
 
-Decisões já tomadas: tudo vai para a Hostinger (app e banco), a base começa
-limpa, e ninguém fica dedicado a administrar o servidor.
+## A diferença para a migração de julho
 
----
+Lá o Supabase foi **substituído**: autenticação própria, SQL direto. Aqui ele é
+**auto-hospedado**, no mesmo servidor. O motivo é o tamanho do que depende dele:
+o Gerador tinha duas tabelas e meia dúzia de rotas; o BRID-SYSTEM usa
+`@supabase/ssr` para sessão, PostgREST em dezenas de rotas, `rpc()`, políticas
+RLS em toda tabela `gp_*` e Storage. Reescrever isso é trabalho de semanas, com
+risco justamente no controle de acesso a dado fiscal.
 
-## Por que isto reduz a latência
+Auto-hospedar não custa licença e atende ao que foi pedido — Postgres em
+container, backend em container, nginx fora. Se a decisão for substituir
+também aqui, este roteiro não serve e o trabalho é outro.
 
-Hoje cada tela do SADA faz de três a seis consultas, e cada uma atravessa a
-internet duas vezes: navegador → Vercel → Supabase e de volta. Com app e
-banco no mesmo host, o trecho mais caro desaparece — a conversa entre eles
-passa a ser a rede interna do Docker, em frações de milissegundo.
+## O que mudou nesta pasta, e por quê
 
-Soma-se a isso o datacenter em São Paulo. O público do sistema é servidor
-público em prefeitura paulista; hoje a resposta provavelmente sai do
-exterior.
+A primeira versão trazia um Supabase "enxuto" montado à mão. **Conferido
+contra o compose oficial, ele não subiria**: faltavam oito scripts de
+inicialização do banco (os papéis nasciam sem senha, e Auth e PostgREST não
+conectariam), o gateway oficial deixou de ser o Kong, e uma opção do Postgres
+usada ali não existe. Nunca tinha sido executado.
 
-Três ganhos já estão no código e continuam valendo:
-
-- as **materialized views** do SADA (leitura de 12,5 s → 0 ms);
-- o **cache de leitura** das rotas (`CACHE_LEITURA`);
-- o **COPY** da importação via `SADA_DB_URL`, que agora aponta para o
-  Postgres local em vez de um banco do outro lado da internet.
-
----
-
-## Antes de tudo: não comece limpo sem ler isto
-
-A decisão registrada foi "começar limpo". **Ela provavelmente está errada**, e
-o custo de descobrir isso depois é alto.
-
-O que se sabe hoje, medido:
-
-| Projeto | Estado | Observação |
-|---|---|---|
-| `xyngrzennrozwcpgxmmm` | **no ar** (HTTP 401, o esperado) | é o que o `.env.local` **e o bundle de produção** apontam |
-| `upqyleaggnpnljdnoeqx` | pausado, 2,0 GB, DNS não resolve | outro projeto, onde os dados do SADA foram medidos uma vez |
-
-O banco que a aplicação usa **está de pé**. Um projeto fora de pausa aceita
-`pg_dump` — então dá para levar o histórico **sem pagar nada**, o que era a
-única razão para começar limpo.
-
-**Faça isto antes da fase 1:** abra o dashboard do SADA em produção. Se os
-números aparecerem, exporte o `xyngr` e restaure no VPS, em vez de recomeçar.
-As safras de 1995 a 2022 são o que sustenta as curvas de recuperação do
-documento de debênture — reimportar planilha não traz de volta o que foi
-corrigido direto no banco (mapas DE/PARA, regras tributárias, vínculos de
-cliente).
-
-Começar limpo também leva junto, e talvez não tenha entrado na conta:
-
-- **os arquivos do Storage** (`lib/processos/arquivos.ts`) — documentos de
-  processo, não só linhas de tabela;
-- **as contas de usuário**, que precisariam ser recriadas uma a uma.
-
-## Dimensionamento
-
-Recomendo **KVM 4** (4 vCPU, 16 GB, 200 GB NVMe), em São Paulo.
-
-| Peça | RAM |
-|---|---|
-| Postgres (`shared_buffers` 4 GB + trabalho) | ~6 GB |
-| Next.js | ~1 GB |
-| Auth + PostgREST + Storage + Kong | ~1,5 GB |
-| Dokploy + Traefik | ~1 GB |
-| Folga para o refresh das MVs e a ingestão | o resto |
-
-O KVM 2 (8 GB) roda, mas sem folga: o refresh das materialized views e um
-`COPY` de milhões de linhas ao mesmo tempo encostariam no limite. E o
-pipeline fala em mais de vinte entes — 2 GB de base viram dezenas.
-
-Disco: a base atual tem 2,0 GB. Os 200 GB do KVM 4 absorvem crescimento e
-os backups locais com sobra.
-
----
-
-## Arquitetura
-
-Um VPS, tudo em Docker, orquestrado pelo **Dokploy** (painel web no próprio
-servidor: deploy por git, TLS automático via Traefik, logs e backups
-agendados — foi por isso que ele entrou, já que ninguém fica dedicado a
-administrar).
-
-```
-                        internet
-                            │  443/TLS
-                    ┌───────▼────────┐
-                    │ Traefik        │  (Dokploy)
-                    └───┬────────┬───┘
-            app.dominio │        │ api.dominio
-                    ┌───▼───┐ ┌──▼─────┐
-                    │ app   │ │ Kong   │
-                    │Next.js│ └──┬─────┘
-                    └───┬───┘    │
-                        │   ┌────┴────┬──────────┐
-                        │   │         │          │
-                     ┌──▼───▼──┐ ┌────▼───┐ ┌────▼────┐
-                     │PostgREST│ │ GoTrue │ │ Storage │
-                     └────┬────┘ └───┬────┘ └────┬────┘
-                          └──────────┼───────────┘
-                                ┌────▼─────┐
-                                │ Postgres │
-                                └──────────┘
-```
-
-O Postgres **não é publicado na internet**. Para administrar, túnel SSH:
-
-```bash
-ssh -L 5432:localhost:5432 root@SEU_VPS
-```
-
-### Arquivos desta pasta
+Agora o Supabase vem do **diretório oficial, fixado num commit**, e daqui saem
+só os ajustes nossos:
 
 | Arquivo | O quê |
 |---|---|
-| `docker-compose.yml` | a stack inteira, comentada |
-| `kong.yml` | roteamento `/auth/v1`, `/rest/v1`, `/storage/v1` |
-| `postgres/tuning.conf` | memória, paralelismo e WAL para 16 GB |
-| `.env.example` | as variáveis exigidas, sem valores |
+| `app/docker-compose.yml` | o app, plugado na rede do Supabase |
+| `app/.env.example` | as três variáveis próprias do app |
+| `supabase/docker-compose.brid.yml` | portas presas ao localhost e memória do Postgres |
+| `nginx/brid-app.conf`, `nginx/brid-api.conf` | os dois vhosts |
+| `aplicar-esquema.sh` | aplica os 17 SQL na ordem, de dentro do servidor |
 
-Fora daqui: `Dockerfile`, `.dockerignore` e `.github/workflows/imagem.yml`.
-
-> **Confira as tags das imagens** no `docker-compose.yml` contra o
-> [compose oficial do Supabase](https://github.com/supabase/supabase/blob/master/docker/docker-compose.yml)
-> antes de subir. Os componentes precisam ser compatíveis entre si e o
-> conjunto muda com frequência.
+Verificado localmente: `docker compose config` aceita o compose oficial com o
+nosso ajuste, e aceita o compose do app. **Nada foi executado num servidor** —
+o primeiro boot é o teste de verdade, e é esperado ajustar alguma coisa nele.
 
 ---
 
-## Fases
+## Fase 0 — Antes de tocar no servidor
 
-### Fase 1 — Contratar e preparar (≈1 h)
+**0.1 Decida de onde vêm os dados.** O banco que a aplicação usa hoje está no ar. Abra o dashboard do SADA em produção: se
+mostrar números, **exporte em vez de recomeçar** (fase 7). Começar limpo perde
+as safras de 1995 a 2022, os arquivos do Storage, as contas de usuário e tudo
+o que foi corrigido direto no banco — mapas DE/PARA, regras tributárias,
+vínculos de cliente.
 
-1. VPS **KVM 4**, região **Brasil (São Paulo)**, Ubuntu 24.04.
-2. Chave SSH; desligar login por senha.
-3. Firewall: só 22, 80 e 443.
-4. Instalar o Dokploy (um comando, do site deles).
-5. Apontar o domínio para o IP do VPS.
+**0.2 Mescle o que está pendente** na `main`: as branches `middleware-prazo` e
+`migracao-ferramentas`. O servidor vai fazer `git pull` dela.
 
-### Fase 2 — Segredos (≈30 min)
+**0.3 Aponte o DNS.** Dois registros A para o IP do servidor:
 
-Você gera e cola — eu não manuseio chave nem senha.
-
-```bash
-openssl rand -base64 32   # POSTGRES_PASSWORD
-openssl rand -base64 48   # JWT_SECRET
+```
+app.seudominio.com.br   A   <IP>
+api.seudominio.com.br   A   <IP>
 ```
 
-`ANON_KEY` e `SERVICE_ROLE_KEY` saem do gerador oficial do Supabase para
-auto-hospedagem, assinados com o seu `JWT_SECRET`.
-
-Copie `infra/.env.example` para `infra/.env` no servidor e preencha.
-**Nunca** cole esses valores numa conversa: a `SERVICE_ROLE_KEY` ignora RLS
-e dá acesso à base inteira.
-
-No GitHub, em *Settings → Secrets*, cadastre `NEXT_PUBLIC_SUPABASE_URL` e
-`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` — elas são inlinadas no build.
-
-### Fase 3 — Banco (≈1 h)
-
-1. Subir só o `db` e esperar o healthcheck.
-2. Aplicar o esquema. **Não faça à mão**: a ordem importa (a materialização
-   depende das views, a validação depende das regras), e um arquivo pulado no
-   meio só aparece como tela quebrada semanas depois.
-
-   ```bash
-   export SADA_DB_URL='postgres://postgres:SENHA@localhost:5432/postgres'
-   npm run sada:migrar            # mostra o que faria, sem tocar no banco
-   npm run sada:migrar -- --sim   # aplica
-   ```
-
-   A ordem vive em `scripts/sada-migrar.ts`, não aqui, para as duas não
-   divergirem. Todos os arquivos são idempotentes: rodar de novo é seguro, e é
-   assim que se acrescenta uma migração nova depois.
-
-3. Conferir:
-
-   ```sql
-   select count(*) from pg_matviews where schemaname = 'public';
-   select public.sada_refresh_mvs();
-   ```
-
-> `gp-profiles-superadmin.sql` cria duas colunas que existiam só no banco
-> antigo, feitas à mão no painel. Sem ele, toda rota do SADA responderia
-> "Sessão expirada" num banco novo.
->
-> Três migrações nunca foram aplicadas em lugar nenhum:
-> `sada-deb-categoria-e-coortes.sql`, `sada-deb-modelo.sql` e
-> `sada-incoerencia-encargo-invertido.sql`. As telas de debênture e a
-> verificação de encargo invertido dependem delas.
-
-### Fase 4 — Serviços e app (≈1 h)
-
-1. Subir `auth`, `rest`, `storage`, `kong`.
-2. `curl https://api.seudominio/rest/v1/` com a `ANON_KEY` — tem de
-   responder.
-3. Rodar o workflow `imagem.yml` e subir o `app`.
-4. Criar o primeiro usuário e a linha correspondente em `gp_profiles` com
-   `is_superadmin`.
-
-### Fase 5 — Dados (variável)
-
-**Caminho preferido — trazer o que já existe.** Se o dashboard do SADA em
-produção mostra números, o banco vivo tem os dados e o `pg_dump` é de graça:
-
-```bash
-pg_dump --no-owner --no-privileges -Fc "$ORIGEM" > brid.dump
-pg_restore --no-owner --no-privileges -d "$DESTINO" brid.dump
-```
-
-Restaure **depois** da fase 3: o esquema já estará lá, e o `pg_restore`
-preenche as tabelas. Os arquivos do Storage são uma cópia à parte, do bucket
-para o volume `storage-data`.
-
-**Só se não houver de onde exportar**, reimportar pelas telas do SADA, na
-ordem: DE/PARA, dívida ativa, lançamentos, recebimentos. A fila de importação
-aceita vários `.xlsx` de uma vez. Lembre que isso **não traz** o que foi
-corrigido direto no banco: mapas DE/PARA, regras tributárias e vínculos de
-cliente teriam de ser refeitos.
-
-Aproveite para **pedir ao ente** os dois arquivos de recebimento, que nunca
-chegaram, e para esclarecer o `VLR_CORRECAO` (2,44 fixo em 96,8% das linhas)
-e o `VLR_ESTOQUE`.
-
-### Fase 6 — Virada (≈30 min)
-
-1. Testar tudo no domínio novo com a Vercel ainda no ar.
-2. Baixar o TTL do DNS antes.
-3. Apontar o domínio definitivo.
-4. Manter a Vercel uma semana como rede de segurança.
+São duas origens de propósito: o navegador fala com a **API** do Supabase em
+uma e com o **app** na outra. Sem domínio dá para testar por IP (fase 4), mas
+login de verdade pede HTTPS.
 
 ---
 
-## Depois que estiver no ar
+## Fase 1 — Conferir o servidor
 
-**Backups.** Agende no Dokploy: `pg_dump` diário + o volume do Storage,
-enviados para **fora do VPS** (Backblaze B2 ou Cloudflare R2 — backup no
-mesmo disco não protege de nada). Ligue também o snapshot do VPS da
-Hostinger. E **teste uma restauração** antes de precisar: backup não testado
-não é backup.
+```bash
+ssh hostinger-01-deployer
+free -h && nproc && df -h /var/local
+docker --version && docker compose version
+```
 
-**Monitoramento.** Uptime externo batendo em `/api/saude`, e alerta de
-disco acima de 80% — a base cresce por importação, aos saltos.
+**Mínimo realista: 8 GB de RAM e 4 vCPU.** O Supabase completo ocupa de 2 a
+3 GB parado, o Postgres quer mais uns 2 a 4 GB com a base do SADA, e o `next
+build` deste projeto usa perto de 2 GB enquanto roda. Com 4 GB o build derruba
+alguma coisa. O KVM 4 (16 GB) comporta com folga.
 
-**Atualizações.** `unattended-upgrades` para o sistema; as imagens você
-atualiza pelo Dokploy quando quiser.
+Se o Gerador de Propostas roda na mesma máquina, ele continua onde está — a
+porta 5000 é dele e não é usada aqui.
+
+Clone o repositório no padrão do servidor (deploy key própria, sem escrita,
+`Host` dedicado no `~/.ssh/config` do `deployer`):
+
+```bash
+git clone git@github.com-brid-system:YannHayafugi/BRID-SYSTEM.git /var/local/apps/BRID-SYSTEM
+```
+
+---
+
+## Fase 2 — Subir o Supabase
+
+```bash
+cd /var/local/apps
+git clone --filter=blob:none --no-checkout https://github.com/supabase/supabase supabase-src
+cd supabase-src
+git sparse-checkout set docker
+git checkout 9a003b4ac08434d9b2cdce9d024ebf3785f653ca
+cp -r docker /var/local/apps/supabase
+cd /var/local/apps/supabase
+cp .env.example .env
+```
+
+O commit fixado é o de 21/12/2026, contra o qual os ajustes desta pasta foram
+conferidos. Atualizar depois é escolher outro commit e reler o que mudou.
+
+**Gere os segredos no próprio servidor** — eles não passam por chat, e-mail nem
+pela máquina de ninguém:
+
+```bash
+sh utils/generate-keys.sh
+sh utils/add-new-auth-keys.sh
+```
+
+O segundo script cria `SUPABASE_PUBLISHABLE_KEY` e `SUPABASE_SECRET_KEY`, que
+são exatamente os nomes que o app lê.
+
+Edite o `.env` (`nano .env`) nestas linhas:
+
+```
+SUPABASE_PUBLIC_URL=https://api.seudominio.com.br
+API_EXTERNAL_URL=https://api.seudominio.com.br/auth/v1
+SITE_URL=https://app.seudominio.com.br
+DISABLE_SIGNUP=true
+ENABLE_EMAIL_AUTOCONFIRM=true
+COMPOSE_FILE=docker-compose.yml:docker-compose.brid.yml
+```
+
+`DISABLE_SIGNUP=true` porque as contas são criadas por quem administra — com
+cadastro aberto, qualquer pessoa criaria conta. `ENABLE_EMAIL_AUTOCONFIRM`
+porque ainda não há SMTP; sem ele o usuário criado nunca confirmaria o e-mail.
+
+Traga o nosso ajuste e suba:
+
+```bash
+cp /var/local/apps/BRID-SYSTEM/infra/supabase/docker-compose.brid.yml .
+chmod 600 .env
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+Todos os serviços devem chegar a `healthy` em um ou dois minutos. Se algum
+ficar reiniciando: `docker compose logs --tail 50 <serviço>`.
+
+---
+
+## Fase 3 — Esquema
+
+```bash
+cd /var/local/apps/BRID-SYSTEM
+bash infra/aplicar-esquema.sh          # mostra os 17 passos, sem executar
+bash infra/aplicar-esquema.sh --sim    # aplica
+```
+
+**Não aplique à mão.** A ordem importa e vive em `supabase/ORDEM.txt`. Dois
+arquivos merecem saber que existem:
+
+- `gp-profiles-superadmin.sql` — duas colunas que o código lê em toda
+  requisição e que só existiam no banco antigo, criadas à mão no painel. Sem
+  elas, toda rota do SADA responderia "Sessão expirada".
+- `zz-permissoes.sql` — o Supabase auto-hospedado **revoga** os privilégios
+  padrão que o Cloud antigo concedia. Sem este arquivo o servidor receberia
+  "permission denied" em toda tabela. A regra dele é menor privilégio: o
+  servidor acessa tudo, o usuário logado só as tabelas `gp_*` com RLS, e o
+  anônimo nada.
+
+O script mostra qualquer `WARNING`. Se disser que alguma tabela `gp_*` ficou
+fechada por não ter RLS, é para corrigir, não para ignorar.
+
+---
+
+## Fase 4 — O app
+
+```bash
+cd /var/local/apps/BRID-SYSTEM/infra/app
+cp .env.example .env && nano .env     # API_URL e ANTHROPIC_API_KEY
+chmod 600 .env
+
+docker compose \
+  --env-file /var/local/apps/supabase/.env \
+  --env-file .env \
+  up -d --build
+```
+
+As chaves do Supabase são lidas do `.env` dele pelo primeiro `--env-file`:
+segredo em um lugar só, sem cópia.
+
+O build leva alguns minutos. Confira:
+
+```bash
+curl -s http://127.0.0.1:5100/api/saude
+```
+
+**Sem DNS ainda?** Ponha `APP_BIND=0.0.0.0:5100` no `.env` e abra
+`http://<IP>:5100`. A landing e o `/login` abrem; o login em si só funciona
+quando a API tiver endereço público — volte ao localhost depois.
+
+---
+
+## Fase 5 — nginx e HTTPS
+
+```bash
+cd /var/local/apps/BRID-SYSTEM/infra/nginx
+sudo cp brid-app.conf brid-api.conf /etc/nginx/sites-available/
+sudo sed -i 's/app.SEUDOMINIO/app.seudominio.com.br/' /etc/nginx/sites-available/brid-app.conf
+sudo sed -i 's/api.SEUDOMINIO/api.seudominio.com.br/' /etc/nginx/sites-available/brid-api.conf
+sudo ln -s /etc/nginx/sites-available/brid-app.conf /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/brid-api.conf /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot --nginx -d app.seudominio.com.br -d api.seudominio.com.br
+```
+
+O vhost da API só deixa passar `/auth/v1`, `/rest/v1` e `/storage/v1`. O
+Studio — o painel de administração do banco — **não fica na internet**; abre
+por túnel:
+
+```bash
+ssh -L 8000:127.0.0.1:8000 hostinger-01-deployer
+```
+
+e então `http://localhost:8000` no navegador, com o usuário e a senha do
+painel que estão no `.env` do Supabase.
+
+---
+
+## Fase 6 — Primeiro usuário
+
+Com o cadastro fechado, a primeira conta nasce pelo Studio (túnel acima):
+**Authentication → Users → Add user**. A senha você digita lá.
+
+A conta nasce **inativa** — `gp_profiles.ativo` é `false` por padrão. Libere no
+SQL Editor do Studio, trocando o e-mail:
+
+```sql
+update public.gp_profiles
+   set ativo = true, perfil = 'admin',
+       is_superadmin = true, pode_ver_sada = true
+ where email = 'voce@seudominio.com.br';
+```
+
+Os próximos usuários o superadmin cria pela própria tela de administração.
+
+---
+
+## Fase 7 — Dados
+
+**Exportando do Supabase atual** (o caminho preferido). No painel do projeto,
+em *Connect*, copie a connection string direta e guarde numa variável — sem
+digitá-la em linha de comando, onde ficaria no histórico:
+
+```bash
+read -rs ORIGEM && export ORIGEM       # cole a connection string e Enter
+cd /var/local/apps/supabase
+docker compose exec -T -e ORIGEM db \
+  sh -c 'pg_dump "$ORIGEM" --data-only --schema=public --no-owner --no-privileges -Fc' \
+  > /var/local/apps/brid-dados.dump
+docker compose exec -T db \
+  pg_restore -U postgres -d postgres --data-only --disable-triggers \
+  < /var/local/apps/brid-dados.dump
+unset ORIGEM
+```
+
+Só os **dados** do schema `public`: o esquema já entrou na fase 3, e as
+permissões são as do `zz-permissoes.sql`, não as antigas. Depois:
+
+```bash
+docker compose exec db psql -U postgres -d postgres -c "select public.sada_refresh_mvs()"
+```
+
+Usuários (`auth.users`) e arquivos do Storage são migrações à parte — senha
+não se exporta em texto, então ou se migra a tabela de autenticação inteira,
+ou as contas são recriadas. Poucos usuários: recrie.
+
+**Sem de onde exportar:** reimporte pelas telas do SADA — DE/PARA, dívida
+ativa, lançamentos, recebimentos.
+
+---
+
+## Fase 8 — Virada e rotina
+
+1. Teste tudo no domínio novo com a Vercel ainda no ar.
+2. Só então mude o que apontava para a Vercel.
+3. Mantenha a Vercel uma semana como rede de segurança.
+
+**Backup** — era pendência também do Gerador de Propostas. Cron do `deployer`:
+
+```
+15 3 * * * cd /var/local/apps/supabase && docker compose exec -T db pg_dump -U postgres -Fc postgres > /var/local/backups/brid-$(date +\%F).dump && rclone copy /var/local/backups remoto:brid-backups --max-age 2d
+```
+
+O `rclone` já está instalado, com a configuração ainda vazia. Backup no mesmo
+disco não protege de nada, e **backup que nunca foi restaurado não é backup** —
+restaure um, uma vez, num banco de teste.
+
+**Deploy de versão nova:**
+
+```bash
+cd /var/local/apps/BRID-SYSTEM && git pull
+bash infra/aplicar-esquema.sh --sim
+cd infra/app && docker compose --env-file /var/local/apps/supabase/.env --env-file .env up -d --build
+```
 
 ---
 
 ## O que piora, e é honesto dizer
 
-- **Um servidor só.** Caiu o VPS, caiu tudo. Hoje a Vercel e o Supabase dão
-  redundância que um VPS não dá. Para uma ferramenta interna isso costuma
-  ser aceitável — mas é uma troca, não um ganho puro.
-- **A conta de operar passa a ser sua.** Backup, atualização de segurança,
-  certificado e restauração deixam de ser de terceiro. O Dokploy automatiza
-  quase tudo; "quase" não é "tudo".
-- **Sem point-in-time recovery.** O Supabase Pro reconstrói o banco em
-  qualquer instante. Com `pg_dump` diário, a perda máxima é de um dia.
-- **Recuperação de senha depende de SMTP.** Enquanto não houver, troca de
-  senha é feita por quem administra. A Hostinger vende e-mail, ou use
-  qualquer SMTP transacional.
+- **Um servidor só.** Caiu o VPS, caiu tudo — e passam a morar nele dois
+  sistemas da empresa.
+- **A operação é sua.** Atualização de segurança, certificado, backup e
+  restauração deixam de ser de terceiro.
+- **Sem recuperação a qualquer instante.** Com `pg_dump` diário, a perda
+  máxima é de um dia.
+- **Recuperação de senha depende de SMTP.** Até configurar, troca de senha é
+  feita por quem administra.
+- **O Supabase auto-hospedado muda.** O compose oficial trocou de gateway entre
+  outubro e dezembro. Por isso o commit é fixado, e atualizar é ato deliberado.

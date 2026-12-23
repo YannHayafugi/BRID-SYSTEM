@@ -31,38 +31,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "pg";
 
+const PASTA = join(process.cwd(), "supabase");
+
 /**
- * A ordem. Esta lista é a fonte da verdade — o infra/README.md aponta para
- * cá em vez de repetir, para as duas não divergirem.
- *
- * Quem acrescentar um arquivo em supabase/ e não puser aqui vai ver o aviso
- * de "fora da lista" no fim da execução.
+ * A ordem vem de supabase/ORDEM.txt, que também é lida pelo
+ * infra/aplicar-esquema.sh — o caminho de quem está dentro do servidor, sem
+ * node. Um arquivo só para os dois leitores, para as duas ordens não poderem
+ * divergir.
  */
-const ORDEM = [
-  // Esqueleto: tabelas do app e do SADA.
-  "schema-unificado.sql",
-  // Logo depois do esqueleto: getProfileAtual lê estas colunas em toda
-  // requisição, e elas nunca tinham entrado em SQL nenhum do repositório.
-  "gp-profiles-superadmin.sql",
-  "sada-schema.sql",
-  "rls-gp-politicas.sql",
-  // Cadastros e recursos que vieram depois.
-  "sada-regras-tributarias.sql",
-  "sada-spec-e-envios.sql",
-  "seed-spec-info-request-v1.sql",
-  "sada-depara-ano-e-opcionais.sql",
-  "sada-importacao-servidor.sql",
-  "sada-cnpj-status.sql",
-  // Correções sobre o que já existe.
-  "correcao-pago-maior-que-titulo.sql",
-  "sada-incoerencia-encargo-invertido.sql",
-  // Materializações: dependem das views acima já existirem.
-  "sada-mv-leitura.sql",
-  "sada-mv-validacao-tributaria.sql",
-  // Debênture.
-  "sada-deb-categoria-e-coortes.sql",
-  "sada-deb-modelo.sql",
-];
+const ORDEM = readFileSync(join(PASTA, "ORDEM.txt"), "utf8")
+  .split(/\r?\n/)
+  .map((l) => l.trim())
+  .filter((l) => l && !l.startsWith("#"));
 
 /**
  * Arquivos de supabase/ que NÃO entram, e por quê. Documentado para o aviso
@@ -74,8 +54,6 @@ const FORA = new Map([
   ["migracao-sada-cnpj-e-mapas.sql", "já incorporado ao sada-schema.sql"],
   ["consulta-cnpj.sql", "consulta avulsa, não é migração"],
 ]);
-
-const PASTA = join(process.cwd(), "supabase");
 
 /** Endereço sem a senha, para poder aparecer na tela e no log. */
 function semSegredo(url: string): string {
