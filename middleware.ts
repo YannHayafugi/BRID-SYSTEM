@@ -1,8 +1,24 @@
 import { NextRequest, NextResponse } from "next/server";
 import { updateSession, configSupabaseFaltando } from "@/lib/supabase/middleware";
+import { comPrazo } from "@/lib/prazo";
 
 // D52: "/" é a página inicial pública (landing) — vem antes do login.
 const ROTAS_PUBLICAS = ["/", "/login"];
+
+/**
+ * Teto para a ida ao Supabase dentro do middleware.
+ *
+ * Sem prazo, uma lentidão do Supabase prendia a invocação até a plataforma
+ * matá-la, e a resposta era 504 MIDDLEWARE_INVOCATION_TIMEOUT em TODA página
+ * — inclusive na landing e no próprio /login, que é para onde mandamos quem
+ * não conseguiu autenticar. O site inteiro caía junto com o serviço de
+ * sessão, e não só os dados.
+ *
+ * 4 s é curto de propósito: uma página que demora isso já parece quebrada, e
+ * esperar mais não melhora o desfecho — só adia o mesmo erro.
+ */
+const LIMITE_SESSAO_MS = 4000;
+
 
 export async function middleware(request: NextRequest) {
   // Sem as variáveis do Supabase não há sessão a validar e nenhuma rota
@@ -31,9 +47,31 @@ export async function middleware(request: NextRequest) {
   // também seria errado: um fetch receberia o HTML do login no lugar do JSON.
   if (path.startsWith("/api/")) return NextResponse.next();
 
-  const { supabaseResponse, autenticado, contaInativa } = await updateSession(request);
-
   const rotaPublica = ROTAS_PUBLICAS.some((r) => path === r || (r !== "/" && path.startsWith(r + "/")));
+
+  // A landing não depende de sessão para NADA: não protege e não redireciona.
+  // A ida ao Supabase aqui só renovava o cookie — conveniência que não vale
+  // deixar a página pública do sistema cair junto com o serviço de sessão.
+  if (path === "/") return NextResponse.next();
+
+  const sessao = await comPrazo(updateSession(request), LIMITE_SESSAO_MS);
+
+  // Não deu para conferir a sessão a tempo.
+  if (!sessao) {
+    // Página pública continua sendo servida: o /login precisa abrir
+    // justamente quando a autenticação está ruim.
+    if (rotaPublica) return NextResponse.next();
+    // Rota protegida falha FECHADA — sem conferir, ninguém entra. Vai para o
+    // login dizendo o que houve, em vez de um 504 sem explicação. Não há laço:
+    // /login é público e é servido pela linha acima.
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    url.searchParams.set("proximo", path);
+    url.searchParams.set("erro", "indisponivel");
+    return NextResponse.redirect(url);
+  }
+
+  const { supabaseResponse, autenticado, contaInativa } = sessao;
 
   // Usa "autenticado" (Supabase Auth + gp_profiles.ativo), não só a sessão do
   // Supabase — senão um usuário logado no Auth mas ainda não ativado neste
