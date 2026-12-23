@@ -17,8 +17,8 @@ import { ComoUsar, Dica } from "@/app/components/Ajuda";
 import { ROTULO_TIPO, TIPOS_SADA, TipoSada } from "@/lib/sada/import";
 import {
   AbaEscolhida, AbasModo, camposDoTipo, CampoValor, chaveValor, compilarMapa,
-  ehCascata, ehConstante, Mapa, podeDispensar, RegraMapa, RegraSimples, sugerirMapa,
-  Transform, validarMapa,
+  AcaoCascata, aplicarNaCascata, degraus, ehCascata, ehConstante, Mapa, podeDispensar,
+  RegraMapa, RegraSimples, sugerirMapa, Transform, validarMapa,
 } from "@/lib/sada/depara";
 // Só os tipos: o `xlsx` fica no bundle do worker, não no desta tela.
 import type { DoPlanilhaWorker, ParaPlanilhaWorker } from "./planilha.worker";
@@ -69,10 +69,9 @@ const DIGITAR = "\u0000digitar";
  *  para mostrar o nome da coluna. O sufixo é o índice. */
 const POSICAO = "\u0000pos:";
 /**
- * O campo tem uma CASCATA gravada. A tela ainda não monta cascata — ela é
- * escrita à mão no mapa — mas precisa mostrá-la e, sobretudo, não apagá-la:
- * sem esta sentinela o seletor cairia em "não mapeado" ao abrir o mapa, e
- * salvar trocaria a cascata por nada, sem avisar ninguém.
+ * O campo tem uma CASCATA: várias origens, tentadas na ordem, ficando na
+ * primeira que der valor. Escolher esta opção abre o editor de degraus logo
+ * abaixo do seletor.
  */
 const CASCATA = "\u0000cascata";
 
@@ -341,6 +340,13 @@ export default function DeParaPage() {
 
       if (valor === SEM_ORIGEM) delete novo[campo];
       else if (valor === CONSTANTE) novo[campo] = { constante: "" };
+      // Vira cascata aproveitando o que já havia como primeiro degrau: quem
+      // clica aqui quer ACRESCENTAR uma alternativa, não recomeçar.
+      else if (valor === CASCATA) {
+        const primeiro: RegraSimples | null =
+          anterior && !ehCascata(anterior) ? anterior : null;
+        novo[campo] = { cascata: primeiro ? [primeiro, { origem: "" }] : [{ origem: "" }] };
+      }
       // Origem por posição continua sendo número: virar a string "3" mudaria o
       // sentido — passaria a procurar uma coluna CHAMADA "3".
       else if (valor.startsWith(POSICAO)) {
@@ -374,6 +380,64 @@ export default function DeParaPage() {
     setOrigemLivre((l) => l.filter((c) => c !== campo));
     setOk("");
   }
+
+  // -------------------------------------------------------------------
+  // Degraus da cascata
+  //
+  // Todas as mudancas passam por `mexerNaCascata`, que reescreve o campo
+  // inteiro. Editar um degrau no lugar exigiria copiar o array na mao em
+  // cada handler, e foi assim que a edicao do mapa ja quebrou antes.
+  // -------------------------------------------------------------------
+  function mexerNaCascata(campo: string, acao: AcaoCascata) {
+    setMapa((m) => {
+      const r = m[campo];
+      if (!r) return m;
+      return { ...m, [campo]: aplicarNaCascata(r, acao) };
+    });
+    setOk("");
+  }
+
+  /** O valor que o seletor de um degrau mostra. Espelha `valorSelect`. */
+  function valorDegrau(d: RegraSimples): string {
+    if (ehConstante(d)) return CONSTANTE;
+    if (typeof d.origem === "number") {
+      return planilha?.cabecalho[d.origem] ?? `${POSICAO}${d.origem}`;
+    }
+    return d.origem;
+  }
+
+  function definirDegrau(campo: string, i: number, valor: string) {
+    const anterior = degraus(mapa[campo] ?? { origem: "" })[i];
+    const transform = anterior && !ehConstante(anterior) ? anterior.transform : undefined;
+    let regra: RegraSimples;
+    if (valor === CONSTANTE) regra = { constante: "" };
+    else if (valor.startsWith(POSICAO)) {
+      const pos = Number(valor.slice(POSICAO.length));
+      regra = transform ? { origem: pos, transform } : { origem: pos };
+    } else regra = transform ? { origem: valor, transform } : { origem: valor };
+    mexerNaCascata(campo, { tipo: "definir", i, regra });
+  }
+
+  function definirDegrauConstante(campo: string, i: number, v: string) {
+    mexerNaCascata(campo, { tipo: "definir", i, regra: { constante: v } });
+  }
+
+  function definirDegrauTransform(campo: string, i: number, t: string) {
+    const atual = degraus(mapa[campo] ?? { origem: "" })[i];
+    if (!atual || ehConstante(atual)) return;
+    mexerNaCascata(campo, {
+      tipo: "definir",
+      i,
+      regra: t ? { origem: atual.origem, transform: t as Transform } : { origem: atual.origem },
+    });
+  }
+
+  const moverDegrau = (campo: string, i: number, passo: -1 | 1) =>
+    mexerNaCascata(campo, { tipo: "mover", i, passo });
+  const removerDegrau = (campo: string, i: number) =>
+    mexerNaCascata(campo, { tipo: "remover", i });
+  const adicionarDegrau = (campo: string) =>
+    mexerNaCascata(campo, { tipo: "adicionar" });
 
   function definirTransform(campo: string, t: string) {
     setMapa((m) => {
@@ -414,7 +478,6 @@ export default function DeParaPage() {
    */
   function opcaoExtra(valor: string): { valor: string; rotulo: string } | null {
     if (valor === SEM_ORIGEM || valor === CONSTANTE) return null;
-    if (valor === CASCATA) return { valor, rotulo: "cascata (definida no mapa salvo)" };
     if (valor.startsWith(POSICAO)) {
       const i = Number(valor.slice(POSICAO.length));
       return { valor, rotulo: `coluna ${i + 1} (por posição)` };
@@ -1054,6 +1117,7 @@ export default function DeParaPage() {
                               <option key={`${c}-${i}`} value={c}>{c || `(coluna ${i + 1})`}</option>
                             ))}
                             <option value={CONSTANTE}>valor fixo…</option>
+                            <option value={CASCATA}>várias colunas, na ordem…</option>
                             <option value={DIGITAR}>digitar o nome da coluna…</option>
                           </select>
                         )}
@@ -1061,6 +1125,64 @@ export default function DeParaPage() {
                           <input style={{ marginTop: 4 }} placeholder="valor fixo" disabled={salvando}
                             value={String((regra as { constante: string | number | null }).constante ?? "")}
                             onChange={(e) => definirConstante(def.campo, e.target.value)} />
+                        )}
+                        {regra && ehCascata(regra) && (
+                          <div className="casc">
+                            <p className="casc-ajuda">
+                              Tenta na ordem e fica na <strong>primeira que tiver valor</strong>.
+                              Coluna que não existir na planilha é pulada.
+                            </p>
+                            <ol className="casc-degraus">
+                              {regra.cascata.map((d, i) => {
+                                const valorD = valorDegrau(d);
+                                const extraD = opcaoExtra(valorD);
+                                return (
+                                  <li key={i}>
+                                    <select value={valorD} disabled={salvando}
+                                      onChange={(e) => definirDegrau(def.campo, i, e.target.value)}>
+                                      {valorD === "" && <option value="">— escolha a coluna —</option>}
+                                      {extraD && <option value={extraD.valor}>{extraD.rotulo}</option>}
+                                      {planilha?.cabecalho.map((c, j) => (
+                                        <option key={`${c}-${j}`} value={c}>{c || `(coluna ${j + 1})`}</option>
+                                      ))}
+                                      <option value={CONSTANTE}>valor fixo…</option>
+                                    </select>
+                                    {ehConstante(d) && (
+                                      <input placeholder="valor fixo" disabled={salvando}
+                                        value={String(d.constante ?? "")}
+                                        onChange={(e) => definirDegrauConstante(def.campo, i, e.target.value)} />
+                                    )}
+                                    {def.tipo === "int" && !ehConstante(d) && (
+                                      <select value={d.transform ?? ""} disabled={salvando}
+                                        onChange={(e) => definirDegrauTransform(def.campo, i, e.target.value)}>
+                                        {TRANSFORMS_INT.map((t) => (
+                                          <option key={t.valor} value={t.valor}>{t.rotulo}</option>
+                                        ))}
+                                      </select>
+                                    )}
+                                    <span className="casc-botoes">
+                                      <button className="btn secondary mini" title="Tentar antes"
+                                        aria-label={`Subir o degrau ${i + 1}`}
+                                        disabled={salvando || i === 0}
+                                        onClick={() => moverDegrau(def.campo, i, -1)}>↑</button>
+                                      <button className="btn secondary mini" title="Tentar depois"
+                                        aria-label={`Descer o degrau ${i + 1}`}
+                                        disabled={salvando || i === regra.cascata.length - 1}
+                                        onClick={() => moverDegrau(def.campo, i, 1)}>↓</button>
+                                      <button className="btn secondary mini" title="Remover este degrau"
+                                        aria-label={`Remover o degrau ${i + 1}`}
+                                        disabled={salvando || regra.cascata.length <= 1}
+                                        onClick={() => removerDegrau(def.campo, i)}>×</button>
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ol>
+                            <button className="btn secondary mini" disabled={salvando}
+                              onClick={() => adicionarDegrau(def.campo)}>
+                              + alternativa
+                            </button>
+                          </div>
                         )}
                         {regra && !livre && (
                           <button className="btn secondary mini" style={{ marginTop: 4 }}
@@ -1071,7 +1193,9 @@ export default function DeParaPage() {
                         )}
                       </td>
                       <td>
-                        {def.tipo === "int" && regra && !constante ? (
+                        {regra && ehCascata(regra) ? (
+                          <span className="detalhe">por degrau</span>
+                        ) : def.tipo === "int" && regra && !constante ? (
                           <select value={(regra as { transform?: Transform }).transform ?? ""}
                             disabled={salvando}
                             onChange={(e) => definirTransform(def.campo, e.target.value)}>

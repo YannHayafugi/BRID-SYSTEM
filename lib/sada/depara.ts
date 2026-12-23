@@ -102,6 +102,57 @@ export function degraus(r: RegraMapa): RegraSimples[] {
   return ehCascata(r) ? r.cascata : [r];
 }
 
+/** O que a tela faz com um degrau. */
+export type AcaoCascata =
+  | { tipo: "definir"; i: number; regra: RegraSimples }
+  | { tipo: "mover"; i: number; passo: -1 | 1 }
+  | { tipo: "remover"; i: number }
+  | { tipo: "adicionar"; regra?: RegraSimples };
+
+/**
+ * Aplica uma ação do editor de cascata e devolve a regra resultante.
+ *
+ * Mora aqui, e não na tela, para poder ser testada: um editor cujas mexidas
+ * só existem dentro de um componente React só se confere abrindo o navegador,
+ * e esta tela fica atrás de login.
+ *
+ * Duas regras de forma que a função garante, e que são a razão de ela
+ * existir:
+ *
+ *   · cascata de um degrau só NÃO é cascata — volta a ser regra simples, para
+ *     o mapa salvo não guardar uma forma que não significa nada;
+ *   · remover o último degrau é recusado — o campo ficaria sem origem nenhuma,
+ *     e a saída disso é "não mapear", no seletor de cima.
+ *
+ * Índice fora da faixa não faz nada, em vez de estourar: a tela e o mapa
+ * podem discordar por um instante depois de uma remoção.
+ */
+export function aplicarNaCascata(r: RegraMapa, acao: AcaoCascata): RegraMapa {
+  const lista = [...degraus(r)];
+
+  switch (acao.tipo) {
+    case "definir":
+      if (acao.i < 0 || acao.i >= lista.length) return r;
+      lista[acao.i] = acao.regra;
+      break;
+    case "mover": {
+      const alvo = acao.i + acao.passo;
+      if (acao.i < 0 || acao.i >= lista.length || alvo < 0 || alvo >= lista.length) return r;
+      [lista[acao.i], lista[alvo]] = [lista[alvo], lista[acao.i]];
+      break;
+    }
+    case "remover":
+      if (lista.length <= 1 || acao.i < 0 || acao.i >= lista.length) return r;
+      lista.splice(acao.i, 1);
+      break;
+    case "adicionar":
+      lista.push(acao.regra ?? { origem: "" });
+      break;
+  }
+
+  return lista.length === 1 ? lista[0] : { cascata: lista };
+}
+
 // =====================================================================
 // Catálogo de campos de destino
 //

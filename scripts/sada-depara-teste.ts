@@ -2,7 +2,8 @@
 import { analisarQualidade, mapearLinha, TIPOS_SADA, TipoSada } from "../lib/sada/import";
 import {
   compilarMapa, MAPA_PADRAO, sugerirMapa, compilarValores, parseData, numero,
-  camposDoTipo, podeDispensar, validarMapa, degraus, ehCascata, type Mapa,
+  camposDoTipo, podeDispensar, validarMapa, degraus, ehCascata, aplicarNaCascata,
+  type Mapa, type RegraMapa,
 } from "../lib/sada/depara";
 
 let falhas = 0;
@@ -368,6 +369,77 @@ const cascOrigemVazia = validarMapa("divida_ativa", {
   cnpj_cpf: { cascata: [{ origem: "  " }] },
 } as never);
 ok("degrau com origem vazia e erro", !cascOrigemVazia.ok);
+
+// ---------------------------------------------------------------------
+// Editor de cascata: as mexidas do usuario na tela.
+//
+// A logica vive em aplicarNaCascata justamente para caber aqui: um editor
+// cujas mexidas so existem dentro do componente React so se confere abrindo
+// o navegador, e a tela do DE/PARA fica atras de login.
+// ---------------------------------------------------------------------
+console.log("\neditor de cascata");
+
+const casc = (...d: unknown[]) => ({ cascata: d }) as RegraMapa;
+const comoLista = (r: RegraMapa) => JSON.stringify(degraus(r));
+
+// Acrescentar a uma regra simples cria a cascata.
+ok("adicionar a regra simples vira cascata",
+  comoLista(aplicarNaCascata({ origem: "A" }, { tipo: "adicionar" }))
+    === JSON.stringify([{ origem: "A" }, { origem: "" }]));
+
+// E tirar de volta desfaz: cascata de um degrau so NAO e cascata, senao o
+// mapa salvo guardaria uma forma que nao significa nada.
+ok("remover ate sobrar um volta a ser simples",
+  !ehCascata(aplicarNaCascata(casc({ origem: "A" }, { origem: "B" }), { tipo: "remover", i: 1 })));
+ok("e sobra o degrau certo",
+  JSON.stringify(aplicarNaCascata(casc({ origem: "A" }, { origem: "B" }), { tipo: "remover", i: 0 }))
+    === JSON.stringify({ origem: "B" }));
+
+// O ultimo degrau nao sai: o campo ficaria sem origem nenhuma, e a saida
+// disso e "nao mapear", no seletor de cima.
+ok("ultimo degrau nao e removivel",
+  JSON.stringify(aplicarNaCascata({ origem: "A" }, { tipo: "remover", i: 0 }))
+    === JSON.stringify({ origem: "A" }));
+
+// Ordem: e ela que diz o que se tenta primeiro.
+const tres = casc({ origem: "A" }, { origem: "B" }, { origem: "C" });
+ok("mover para cima troca com o anterior",
+  comoLista(aplicarNaCascata(tres, { tipo: "mover", i: 1, passo: -1 }))
+    === JSON.stringify([{ origem: "B" }, { origem: "A" }, { origem: "C" }]));
+ok("mover para baixo troca com o seguinte",
+  comoLista(aplicarNaCascata(tres, { tipo: "mover", i: 1, passo: 1 }))
+    === JSON.stringify([{ origem: "A" }, { origem: "C" }, { origem: "B" }]));
+ok("subir o primeiro nao faz nada", comoLista(aplicarNaCascata(tres, { tipo: "mover", i: 0, passo: -1 })) === comoLista(tres));
+ok("descer o ultimo nao faz nada", comoLista(aplicarNaCascata(tres, { tipo: "mover", i: 2, passo: 1 })) === comoLista(tres));
+
+// Definir troca so o degrau apontado.
+ok("definir troca so um degrau",
+  comoLista(aplicarNaCascata(tres, { tipo: "definir", i: 1, regra: { constante: "X" } }))
+    === JSON.stringify([{ origem: "A" }, { constante: "X" }, { origem: "C" }]));
+
+// Indice fora da faixa nao estoura nem corrompe: a tela e o mapa podem
+// discordar por um instante depois de uma remocao.
+ok("indice alto nao faz nada", comoLista(aplicarNaCascata(tres, { tipo: "definir", i: 9, regra: { origem: "Z" } })) === comoLista(tres));
+ok("indice negativo nao faz nada", comoLista(aplicarNaCascata(tres, { tipo: "remover", i: -1 })) === comoLista(tres));
+
+// A funcao nao mexe no objeto que recebeu — a tela guarda o mapa em estado
+// do React, e mutar no lugar daria tela desatualizada sem erro nenhum.
+const antes = casc({ origem: "A" }, { origem: "B" });
+const copia = JSON.stringify(antes);
+aplicarNaCascata(antes, { tipo: "mover", i: 0, passo: 1 });
+aplicarNaCascata(antes, { tipo: "remover", i: 0 });
+ok("nao muta a regra recebida", JSON.stringify(antes) === copia);
+
+// Uma cascata montada pelo editor compila e funciona de ponta a ponta.
+const montada = aplicarNaCascata(
+  aplicarNaCascata({ origem: "CPF_CNPJ" }, { tipo: "adicionar" }),
+  { tipo: "definir", i: 1, regra: { origem: "DOC_CONTRIB" } },
+);
+const compMontada = compilarMapa("divida_ativa", {
+  sequencia: { origem: "SEQ" }, sigla: { origem: "SIGLA" }, cnpj_cpf: montada,
+} as Mapa, ["SEQ", "SIGLA", "CPF_CNPJ", "DOC_CONTRIB"]);
+ok("cascata montada no editor funciona",
+  compMontada.aplicar(["1", "IPTU", "", "222"]).cnpj_cpf === "222");
 
 // ---------------------------------------------------------------------
 console.log(falhas === 0 ? "\nTUDO OK" : `\n${falhas} FALHA(S)`);
