@@ -1,0 +1,64 @@
+# =====================================================================
+# Ajustes NOSSOS sobre o compose oficial do Supabase.
+#
+# Copie para /var/local/apps/supabase/ e acrescente ao COMPOSE_FILE do .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.brid.yml
+#
+# Nada aqui substitui serviço deles — só fecha portas e dimensiona o banco.
+# =====================================================================
+
+services:
+  # O gateway só no localhost: o nginx do host é quem atende a internet.
+  # Porta publicada pelo Docker FURA firewall de host (ufw), então deixar em
+  # 0.0.0.0 exporia a API sem TLS direto no IP.
+  api-gw:
+    ports: !override
+      - "127.0.0.1:8000:8000"
+
+  # O pooler publica o Postgres em 5432 e 6543 para o mundo, por padrão.
+  supavisor:
+    ports: !override
+      - "127.0.0.1:6543:6543"
+
+  db:
+    # Acesso direto ao banco, só pelo localhost do servidor — é por aqui que
+    # entram pg_restore e ferramentas de administração, via túnel SSH.
+    ports:
+      - "127.0.0.1:5433:5432"
+    # `command` NÃO é mesclado, é substituído: as duas primeiras opções são
+    # as do compose oficial e têm de continuar aqui. As demais dimensionam a
+    # memória — os padrões do Postgres servem para máquina pequena e fazem o
+    # refresh das materialized views do SADA cair para disco.
+    #
+    # Os valores padrão abaixo são para 8 GB de RAM. Regra: shared_buffers
+    # ~25% da RAM e effective_cache_size ~75%. Para 16 GB, no .env:
+    #   PG_SHARED_BUFFERS=4GB  PG_EFFECTIVE_CACHE=12GB  PG_MAINTENANCE_MEM=1GB
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - log_min_messages=fatal
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-2GB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE:-6GB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-32MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_MEM:-512MB}
+      # NVMe: o padrão (4.0) descreve disco mecânico e afasta o planejador
+      # dos índices sem motivo.
+      - -c
+      - random_page_cost=1.1
+      # Importação grande gera muito WAL de uma vez; com o padrão o banco
+      # força checkpoint no meio da carga.
+      - -c
+      - max_wal_size=${PG_MAX_WAL:-4GB}
+      - -c
+      - checkpoint_completion_target=0.9
+      # Sem log_min_duration_statement de propósito: com log_min_messages=fatal
+      # (opção do oficial, acima) mensagem de nível LOG não é gravada, e o
+      # parâmetro ficaria ali fingindo que registra consulta lenta. Para
+      # lentidão, use pg_stat_statements, que a imagem já carrega.

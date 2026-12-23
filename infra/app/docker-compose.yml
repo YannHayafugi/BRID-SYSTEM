@@ -1,0 +1,56 @@
+# =====================================================================
+# GRUPO BRID · o app, e só o app
+#
+# O Supabase roda no diretório oficial dele (/var/local/apps/supabase), com
+# o compose DELES. Este arquivo sobe apenas a aplicação e a pluga na rede que
+# aquele compose cria.
+#
+# POR QUE NÃO UM COMPOSE ÚNICO: a primeira versão desta pasta trazia um
+# Supabase "enxuto" montado à mão. Conferido contra o oficial, ele não
+# subiria — faltavam oito scripts de inicialização do banco (os papéis
+# nasciam sem senha), o gateway deles deixou de ser o Kong, e um parâmetro do
+# Postgres nem existia. Um stack de terceiros que muda a cada mês não é coisa
+# para manter copiada aqui.
+#
+# SUBIR (sem copiar segredo nenhum — as chaves são lidas do .env do Supabase):
+#
+#   docker compose \
+#     --env-file /var/local/apps/supabase/.env \
+#     --env-file .env \
+#     up -d --build
+# =====================================================================
+
+name: brid
+
+services:
+  app:
+    build:
+      context: ../..
+      args:
+        # Inlinadas no bundle do navegador em tempo de BUILD. Trocar qualquer
+        # uma exige reconstruir a imagem; mudar o .env e reiniciar não basta.
+        NEXT_PUBLIC_SUPABASE_URL: ${API_URL:?defina API_URL em infra/app/.env}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${SUPABASE_PUBLISHABLE_KEY:?rode utils/add-new-auth-keys.sh no diretorio do Supabase}
+    image: brid-system:local
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      # Lida em runtime, só no servidor. Ignora RLS: nunca sob NEXT_PUBLIC_.
+      SUPABASE_SECRET_KEY: ${SUPABASE_SECRET_KEY:?rode utils/add-new-auth-keys.sh no diretorio do Supabase}
+      # Conexão DIRETA ao Postgres pela rede interna do Docker, para o COPY
+      # da importação de planilha. `db` é o nome do serviço no compose deles.
+      SADA_DB_URL: postgres://postgres:${POSTGRES_PASSWORD:?}@db:5432/postgres
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      # Só no localhost: quem publica para fora, com TLS, é o nginx do host.
+      # 5100 porque a 5000 já é do Gerador de Propostas neste servidor.
+      - "${APP_BIND:-127.0.0.1:5100}:3000"
+    networks:
+      - supabase
+
+networks:
+  supabase:
+    # Criada pelo compose oficial (`name: supabase`). O Supabase tem de estar
+    # de pé antes do app.
+    external: true
+    name: supabase_default
