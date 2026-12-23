@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "sada:migrar": "tsx scripts/sada-migrar.ts",
     "sada:import": "tsx scripts/sada-import.ts",
     "sada:pendentes": "tsx scripts/sada-pendentes.ts",
     "sada:teste-depara": "tsx scripts/sada-depara-teste.ts",

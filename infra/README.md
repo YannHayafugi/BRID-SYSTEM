@@ -28,30 +28,34 @@ Três ganhos já estão no código e continuam valendo:
 
 ---
 
-## Antes de tudo: confirme qual banco é o de produção
+## Antes de tudo: não comece limpo sem ler isto
 
-**Não comece a migração sem resolver isto.** Há dois projetos Supabase e eu
-não consegui explicar a diferença:
+A decisão registrada foi "começar limpo". **Ela provavelmente está errada**, e
+o custo de descobrir isso depois é alto.
+
+O que se sabe hoje, medido:
 
 | Projeto | Estado | Observação |
 |---|---|---|
-| `xyngrzennrozwcpgxmmm` | **no ar** | é o que o `.env.local` e o bundle de produção apontam |
-| `upqyleaggnpnljdnoeqx` | pausado, 2,0 GB | é onde eu media os dados do SADA |
+| `xyngrzennrozwcpgxmmm` | **no ar** (HTTP 401, o esperado) | é o que o `.env.local` **e o bundle de produção** apontam |
+| `upqyleaggnpnljdnoeqx` | pausado, 2,0 GB, DNS não resolve | outro projeto, onde os dados do SADA foram medidos uma vez |
 
-Abra o dashboard do SADA em produção. Se os números aparecerem, o banco vivo
-é o `xyngr` — e aí **não é preciso começar limpo**: dá para fazer `pg_dump`
-dele sem pagar nada, porque ele não está pausado. Isso mudaria a decisão de
-"começar limpo" e preservaria as safras de 1995 a 2022, que são justamente o
-que sustenta as curvas de recuperação do documento de debênture.
+O banco que a aplicação usa **está de pé**. Um projeto fora de pausa aceita
+`pg_dump` — então dá para levar o histórico **sem pagar nada**, o que era a
+única razão para começar limpo.
 
-Dois pontos que "começar limpo" leva junto e talvez não tenham sido
-considerados:
+**Faça isto antes da fase 1:** abra o dashboard do SADA em produção. Se os
+números aparecerem, exporte o `xyngr` e restaure no VPS, em vez de recomeçar.
+As safras de 1995 a 2022 são o que sustenta as curvas de recuperação do
+documento de debênture — reimportar planilha não traz de volta o que foi
+corrigido direto no banco (mapas DE/PARA, regras tributárias, vínculos de
+cliente).
+
+Começar limpo também leva junto, e talvez não tenha entrado na conta:
 
 - **os arquivos do Storage** (`lib/processos/arquivos.ts`) — documentos de
   processo, não só linhas de tabela;
-- **as contas de usuário**, que precisarão ser recriadas uma a uma.
-
----
+- **as contas de usuário**, que precisariam ser recriadas uma a uma.
 
 ## Dimensionamento
 
@@ -159,24 +163,31 @@ No GitHub, em *Settings → Secrets*, cadastre `NEXT_PUBLIC_SUPABASE_URL` e
 ### Fase 3 — Banco (≈1 h)
 
 1. Subir só o `db` e esperar o healthcheck.
-2. Aplicar os SQL de `supabase/`, **nesta ordem**:
-   - `schema-unificado.sql`
-   - `sada-schema.sql`
-   - `rls-gp-politicas.sql`
-   - `sada-regras-tributarias.sql`
-   - `sada-spec-e-envios.sql`
-   - `sada-depara-ano-e-opcionais.sql`
-   - `sada-importacao-servidor.sql`
-   - `sada-cnpj-status.sql`
-   - `sada-mv-leitura.sql`
-   - `sada-mv-validacao-tributaria.sql`
-   - `sada-deb-categoria-e-coortes.sql` *(onda 1 — PR #37)*
-   - `sada-deb-modelo.sql` *(onda 3)*
-3. Conferir que as materialized views existem e que `sada_refresh_mvs()`
-   roda sem erro.
+2. Aplicar o esquema. **Não faça à mão**: a ordem importa (a materialização
+   depende das views, a validação depende das regras), e um arquivo pulado no
+   meio só aparece como tela quebrada semanas depois.
 
-> As duas últimas nunca foram aplicadas em lugar nenhum. As telas
-> `/sada/debenture` e `/sada/debenture/modelo` dependem delas.
+   ```bash
+   export SADA_DB_URL='postgres://postgres:SENHA@localhost:5432/postgres'
+   npm run sada:migrar            # mostra o que faria, sem tocar no banco
+   npm run sada:migrar -- --sim   # aplica
+   ```
+
+   A ordem vive em `scripts/sada-migrar.ts`, não aqui, para as duas não
+   divergirem. Todos os arquivos são idempotentes: rodar de novo é seguro, e é
+   assim que se acrescenta uma migração nova depois.
+
+3. Conferir:
+
+   ```sql
+   select count(*) from pg_matviews where schemaname = 'public';
+   select public.sada_refresh_mvs();
+   ```
+
+> Três migrações nunca foram aplicadas em lugar nenhum:
+> `sada-deb-categoria-e-coortes.sql`, `sada-deb-modelo.sql` e
+> `sada-incoerencia-encargo-invertido.sql`. As telas de debênture e a
+> verificação de encargo invertido dependem delas.
 
 ### Fase 4 — Serviços e app (≈1 h)
 
@@ -189,9 +200,23 @@ No GitHub, em *Settings → Secrets*, cadastre `NEXT_PUBLIC_SUPABASE_URL` e
 
 ### Fase 5 — Dados (variável)
 
-Reimportar pelas telas do SADA, na ordem: DE/PARA, dívida ativa,
-lançamentos, recebimentos. A fila de importação da onda 4 aceita vários
-`.xlsx` de uma vez.
+**Caminho preferido — trazer o que já existe.** Se o dashboard do SADA em
+produção mostra números, o banco vivo tem os dados e o `pg_dump` é de graça:
+
+```bash
+pg_dump --no-owner --no-privileges -Fc "$ORIGEM" > brid.dump
+pg_restore --no-owner --no-privileges -d "$DESTINO" brid.dump
+```
+
+Restaure **depois** da fase 3: o esquema já estará lá, e o `pg_restore`
+preenche as tabelas. Os arquivos do Storage são uma cópia à parte, do bucket
+para o volume `storage-data`.
+
+**Só se não houver de onde exportar**, reimportar pelas telas do SADA, na
+ordem: DE/PARA, dívida ativa, lançamentos, recebimentos. A fila de importação
+aceita vários `.xlsx` de uma vez. Lembre que isso **não traz** o que foi
+corrigido direto no banco: mapas DE/PARA, regras tributárias e vínculos de
+cliente teriam de ser refeitos.
 
 Aproveite para **pedir ao ente** os dois arquivos de recebimento, que nunca
 chegaram, e para esclarecer o `VLR_CORRECAO` (2,44 fixo em 96,8% das linhas)
