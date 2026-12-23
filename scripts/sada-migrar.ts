@@ -39,10 +39,17 @@ const PASTA = join(process.cwd(), "supabase");
  * node. Um arquivo só para os dois leitores, para as duas ordens não poderem
  * divergir.
  */
-const ORDEM = readFileSync(join(PASTA, "ORDEM.txt"), "utf8")
+const PASSOS = readFileSync(join(PASTA, "ORDEM.txt"), "utf8")
   .split(/\r?\n/)
   .map((l) => l.trim())
-  .filter((l) => l && !l.startsWith("#"));
+  .filter((l) => l && !l.startsWith("#"))
+  .map((l) => {
+    // "sempre:" marca os arquivos que rodam em toda execução — os que olham
+    // para o que existe no banco e precisam ver as tabelas novas.
+    const sempre = l.startsWith("sempre:");
+    return { nome: sempre ? l.slice("sempre:".length).trim() : l, sempre };
+  });
+const ORDEM = PASSOS.map((p) => p.nome);
 
 /**
  * Arquivos de supabase/ que NÃO entram, e por quê. Documentado para o aviso
@@ -80,65 +87,95 @@ async function main() {
     process.exit(1);
   }
 
-  const arquivos = ORDEM.map((nome) => {
+  const arquivos = PASSOS.map(({ nome, sempre }) => {
     try {
-      return { nome, sql: readFileSync(join(PASTA, nome), "utf8") };
+      return { nome, sempre, sql: readFileSync(join(PASTA, nome), "utf8") };
     } catch {
       console.error(`Arquivo da lista não existe: supabase/${nome}`);
       process.exit(1);
     }
-  }) as { nome: string; sql: string }[];
+  }) as { nome: string; sempre: boolean; sql: string }[];
 
   console.log(`Banco : ${semSegredo(url)}`);
   console.log(`Modo  : ${aplicar ? "APLICANDO" : "simulação (use -- --sim para aplicar)"}`);
   console.log(`Passos: ${arquivos.length}\n`);
 
-  if (!aplicar) {
-    for (const [i, a] of arquivos.entries()) {
-      const linhas = a.sql.split("\n").length;
-      console.log(`  ${String(i + 1).padStart(2)}. ${a.nome.padEnd(42)} ${linhas} linhas`);
-    }
-    console.log("\nNada foi executado.");
-    avisarForaDaLista();
-    return;
-  }
-
   const cliente = new Client({ connectionString: url });
   await cliente.connect();
 
   try {
+    // CADA ARQUIVO RODA UMA VEZ. Os de base recriam como view o que um
+    // arquivo posterior converte em materialized view: reaplicar a sequência
+    // inteira quebra no primeiro passo. A mesma tabela é usada pelo
+    // infra/aplicar-esquema.sh.
+    // A simulação não toca no banco, nem para criar a tabela de registro:
+    // se ela ainda não existe, é porque nada foi aplicado.
+    if (aplicar) {
+      await cliente.query(`
+        create table if not exists public.brid_migracao (
+          arquivo     text primary key,
+          aplicado_em timestamptz not null default now()
+        )`);
+    }
+    const aplicados = new Set<string>();
+    try {
+      const { rows } = await cliente.query<{ arquivo: string }>(
+        "select arquivo from public.brid_migracao",
+      );
+      for (const r of rows) aplicados.add(r.arquivo);
+    } catch (e) {
+      // 42P01: a tabela não existe. Qualquer outro erro é erro de verdade.
+      if ((e as { code?: string }).code !== "42P01") throw e;
+    }
+
+    let feitos = 0;
+    let pulados = 0;
     for (const [i, a] of arquivos.entries()) {
-      const rotulo = `${String(i + 1).padStart(2)}/${arquivos.length} ${a.nome}`;
+      const rotulo = `${String(i + 1).padStart(2)}/${arquivos.length} ${a.nome}`.padEnd(50);
+      if (!a.sempre && aplicados.has(a.nome)) {
+        console.log(`  ${rotulo}já aplicado`);
+        pulados++;
+        continue;
+      }
+      if (!aplicar) {
+        console.log(`  ${rotulo}${a.sempre ? "rodaria (sempre)" : "rodaria"}`);
+        continue;
+      }
       const comeco = Date.now();
-      process.stdout.write(`  ${rotulo.padEnd(50)}`);
+      process.stdout.write(`  ${rotulo}`);
       try {
         // O arquivo inteiro numa chamada só: vários deles trazem o próprio
         // `begin/commit`, e envolvê-los numa transação daqui quebraria.
         await cliente.query(a.sql);
+        await cliente.query(
+          `insert into public.brid_migracao (arquivo) values ($1)
+           on conflict (arquivo) do update set aplicado_em = now()`,
+          [a.nome],
+        );
         console.log(`ok   ${Date.now() - comeco} ms`);
+        feitos++;
       } catch (e) {
-        const erro = e as { message?: string; hint?: string; position?: string };
+        const erro = e as { message?: string; hint?: string };
         console.log("FALHOU");
         console.error(`\n  ${a.nome}: ${erro.message ?? e}`);
         if (erro.hint) console.error(`  dica: ${erro.hint}`);
         console.error(
-          "\nParei aqui. Os arquivos anteriores já foram aplicados e são " +
-            "idempotentes — corrija a causa e rode de novo, que eles passam batido.",
+          "\nParei aqui. O que entrou antes está anotado e não roda de novo: " +
+            "corrija a causa e execute outra vez.",
         );
         process.exit(1);
       }
     }
+    console.log(
+      aplicar
+        ? `\nAplicados agora: ${feitos}  |  já estavam: ${pulados}`
+        : "\nNada foi executado.",
+    );
   } finally {
     await cliente.end();
   }
 
-  console.log("\nTodos aplicados.");
   avisarForaDaLista();
-  console.log(
-    "\nConfira antes de seguir:\n" +
-      "  select count(*) from pg_matviews where schemaname = 'public';\n" +
-      "  select public.sada_refresh_mvs();",
-  );
 }
 
 /** Arquivo em supabase/ que não está na ORDEM nem na lista de exceções. */

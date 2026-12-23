@@ -5,6 +5,16 @@
 # A ordem importa: materializacao depende das views, validacao depende das
 # regras, e as permissoes vem por ultimo porque valem sobre tudo o que existe.
 # Linhas em branco e iniciadas por # sao ignoradas.
+#
+# CADA ARQUIVO RODA UMA VEZ. O que ja foi aplicado fica anotado na tabela
+# public.brid_migracao e e pulado na proxima execucao. Isso nao e capricho:
+# os arquivos de base recriam como VIEW o que um arquivo posterior converte
+# em MATERIALIZED VIEW, entao reaplicar a sequencia inteira quebra no
+# primeiro passo. Cada arquivo e idempotente sozinho; a sequencia nao e.
+#
+# O prefixo "sempre:" marca os que rodam em TODA execucao — os que olham para
+# o que existe no banco (ligar RLS, conceder permissao) e por isso precisam
+# ver as tabelas novas.
 
 # Partida de um banco VAZIO. E o unico arquivo que cria gp_oficios,
 # gp_feedbacks e gp_solicitacoes_exclusao (reconstruidas a partir do codigo:
@@ -18,9 +28,12 @@ schema-unificado.sql
 gp-profiles-superadmin.sql
 sada-schema.sql
 rls-gp-politicas.sql
-# As politicas acima so valem com a RLS ligada, e num banco novo ela nasce
+# gp_profiles ficou de fora do arquivo acima: a politica dela existia so no
+# banco antigo. Sem esta, ninguem le o proprio perfil e o login nao passa.
+gp-profiles-politicas.sql
+# As politicas so valem com a RLS ligada, e num banco novo ela nasce
 # desligada. O arquivo de politicas nao liga: presumia o banco antigo.
-gp-rls-ligar.sql
+sempre: gp-rls-ligar.sql
 
 # Cadastros e recursos que vieram depois
 sada-regras-tributarias.sql
@@ -45,4 +58,4 @@ sada-deb-categoria-e-coortes.sql
 sada-deb-modelo.sql
 
 # SEMPRE POR ULTIMO
-zz-permissoes.sql
+sempre: zz-permissoes.sql
