@@ -28,10 +28,29 @@ export type TipoDado = "texto" | "int" | "num" | "data";
  */
 export type Transform = "texto" | "int" | "num" | "data" | "data_mes" | "data_ano";
 
-/** De onde sai o valor de um campo de destino. */
-export type RegraMapa =
+/** Um degrau: uma coluna da planilha, ou um valor fixo. */
+export type RegraSimples =
   | { origem: string | number; transform?: Transform }
   | { constante: string | number | null };
+
+/**
+ * De onde sai o valor de um campo de destino.
+ *
+ * `cascata` tenta os degraus NA ORDEM e fica no primeiro que der valor. É
+ * para o caso comum de ente que batiza a mesma informação de dois jeitos —
+ * `CPF_CNPJ` numa exportação, `DOC_CONTRIBUINTE` noutra — ou que preenche
+ * uma coluna só em parte das linhas.
+ *
+ * "Deu valor" é `!= null`, não é "é verdadeiro": zero e a string "0" são
+ * valores legítimos e param a cascata. Testar por veracidade faria um
+ * principal de R$ 0,00 cair para o degrau seguinte, trocando calado um valor
+ * certo por outro.
+ *
+ * Degrau cuja coluna não existe na planilha é PULADO, não é erro — é
+ * exatamente para isso que a cascata serve. Só quando nenhum degrau resolve
+ * é que o campo conta como sem origem.
+ */
+export type RegraMapa = RegraSimples | { cascata: RegraSimples[] };
 
 /** campo de destino -> regra. Campo ausente do mapa entra como null. */
 export type Mapa = Record<string, RegraMapa>;
@@ -65,6 +84,22 @@ export interface DeParaSalvo {
 
 export function ehConstante(r: RegraMapa): r is { constante: string | number | null } {
   return Object.prototype.hasOwnProperty.call(r, "constante");
+}
+
+export function ehCascata(r: RegraMapa): r is { cascata: RegraSimples[] } {
+  return Array.isArray((r as { cascata?: unknown }).cascata);
+}
+
+/**
+ * Os degraus de uma regra, seja ela cascata ou não.
+ *
+ * Existe para o resto do módulo tratar os dois casos pelo mesmo caminho: uma
+ * regra simples é uma cascata de um degrau só. Sem isto, cada lugar que lê
+ * um mapa precisaria do seu próprio `if`, e o que esquecesse passaria a
+ * ignorar cascatas em silêncio.
+ */
+export function degraus(r: RegraMapa): RegraSimples[] {
+  return ehCascata(r) ? r.cascata : [r];
 }
 
 // =====================================================================
@@ -469,26 +504,52 @@ export function compilarMapa(
       continue;
     }
 
-    if (ehConstante(regra)) {
-      const t = TRANSFORM_PADRAO[def.tipo];
-      const valor = converter(regra.constante, t);
-      passos.push({ campo: def.campo, ler: () => valor });
-      continue;
+    // Regra simples é tratada como cascata de um degrau só: um caminho para
+    // os dois casos, em vez de um `if` que alguém esquece de repetir.
+    const padrao = TRANSFORM_PADRAO[def.tipo];
+    const leitores: ((l: unknown[]) => unknown)[] = [];
+    const naoAchados: string[] = [];
+
+    for (const d of degraus(regra)) {
+      if (ehConstante(d)) {
+        const valor = converter(d.constante, padrao);
+        leitores.push(() => valor);
+        continue;
+      }
+      const pos = typeof d.origem === "number"
+        ? d.origem
+        : idx.get(normalizar(d.origem)) ?? -1;
+      if (pos < 0) {
+        naoAchados.push(String(d.origem));
+        continue;
+      }
+      const t = d.transform ?? padrao;
+      leitores.push((l) => converter(l[pos], t));
     }
 
-    const pos = typeof regra.origem === "number"
-      ? regra.origem
-      : idx.get(normalizar(regra.origem)) ?? -1;
-
-    if (pos < 0) {
-      origensAusentes.push(String(regra.origem));
+    if (leitores.length === 0) {
+      // Numa cascata, só reportamos as colunas ausentes quando NENHUMA
+      // resolveu. Avisar de cada alternativa que faltou encheria a tela de
+      // ruído justamente no caso em que a cascata funcionou como devia.
+      origensAusentes.push(...naoAchados);
       if (def.obrigatorio) faltando.push(def.campo);
       else if (def.recomendado) semRecomendado.push(def.campo);
       continue;
     }
 
-    const t = regra.transform ?? TRANSFORM_PADRAO[def.tipo];
-    passos.push({ campo: def.campo, ler: (l) => converter(l[pos], t) });
+    passos.push({
+      campo: def.campo,
+      ler: leitores.length === 1
+        ? leitores[0]
+        : (l) => {
+            for (const ler of leitores) {
+              const v = ler(l);
+              // `!= null` de propósito: zero é valor, não é ausência.
+              if (v !== null && v !== undefined) return v;
+            }
+            return null;
+          },
+    });
   }
 
   // Campos do mapa que não pertencem ao tipo — ignorados, mas vale sinalizar.
@@ -684,13 +745,39 @@ export function validarMapa(
       else if (def.recomendado) avisos.push(`"${def.rotulo}" ficou sem origem.`);
       continue;
     }
-    if (!ehConstante(r)) {
-      if (typeof r.origem === "string" && r.origem.trim() === "") {
+    if (ehCascata(r) && r.cascata.length === 0) {
+      erros.push(`"${def.rotulo}" tem uma cascata sem nenhum degrau.`);
+      continue;
+    }
+
+    const lista = degraus(r);
+    lista.forEach((d, i) => {
+      if (ehConstante(d)) {
+        // Valor fixo não-vazio sempre resolve, então nada depois dele é
+        // alcançado. Não é erro — é quase sempre engano de montagem.
+        if (d.constante !== null && String(d.constante) !== "" && i < lista.length - 1) {
+          avisos.push(
+            `"${def.rotulo}": o valor fixo não é o último degrau, então os ` +
+            "seguintes nunca serão usados.",
+          );
+        }
+        return;
+      }
+      if (typeof d.origem === "string" && d.origem.trim() === "") {
         erros.push(`"${def.rotulo}" tem origem vazia.`);
       }
-      if (typeof r.origem === "number" && (!Number.isInteger(r.origem) || r.origem < 0)) {
+      if (typeof d.origem === "number" && (!Number.isInteger(d.origem) || d.origem < 0)) {
         erros.push(`"${def.rotulo}" tem índice de coluna inválido.`);
       }
+    });
+
+    // Repetir a mesma coluna na cascata não quebra nada, mas significa que
+    // quem montou achou que estava pondo uma alternativa e não pôs.
+    const origens = lista
+      .filter((d): d is { origem: string | number; transform?: Transform } => !ehConstante(d))
+      .map((d) => `${normalizar(String(d.origem))}|${d.transform ?? ""}`);
+    if (new Set(origens).size !== origens.length) {
+      avisos.push(`"${def.rotulo}" repete a mesma origem na cascata.`);
     }
   }
 

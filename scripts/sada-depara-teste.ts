@@ -2,7 +2,7 @@
 import { analisarQualidade, mapearLinha, TIPOS_SADA, TipoSada } from "../lib/sada/import";
 import {
   compilarMapa, MAPA_PADRAO, sugerirMapa, compilarValores, parseData, numero,
-  camposDoTipo, podeDispensar, validarMapa,
+  camposDoTipo, podeDispensar, validarMapa, degraus, ehCascata, type Mapa,
 } from "../lib/sada/depara";
 
 let falhas = 0;
@@ -247,6 +247,127 @@ const relSemEstrutura = analisarQualidade(
 ok("sem camposMapeados a verificacao continua valendo",
   relSemEstrutura.achados.some((a) => a.codigo === "inscricao_vazia"),
   JSON.stringify(relSemEstrutura.achados.map((a) => a.codigo)));
+
+// ---------------------------------------------------------------------
+// Cascata: o campo tenta varias origens, na ordem, e fica na primeira que
+// der valor. E para o ente que batiza a mesma informacao de dois jeitos, ou
+// que preenche uma coluna so em parte das linhas.
+// ---------------------------------------------------------------------
+console.log("\ncascata de origens");
+
+const cabCasc = ["SEQ", "SIGLA", "CPF_CNPJ", "DOC_CONTRIB"];
+const base = {
+  sequencia: { origem: "SEQ" },
+  sigla: { origem: "SIGLA" },
+} as Mapa;
+
+const comCascata = compilarMapa("divida_ativa", {
+  ...base,
+  cnpj_cpf: { cascata: [{ origem: "CPF_CNPJ" }, { origem: "DOC_CONTRIB" }] },
+} as Mapa, cabCasc);
+
+ok("primeiro degrau preenchido vence",
+  comCascata.aplicar(["1", "IPTU", "111", "222"]).cnpj_cpf === "111");
+ok("primeiro vazio cai para o segundo",
+  comCascata.aplicar(["1", "IPTU", "", "222"]).cnpj_cpf === "222");
+ok("todos vazios da null",
+  comCascata.aplicar(["1", "IPTU", "", ""]).cnpj_cpf === null);
+ok("campo com cascata entra em cobertos",
+  comCascata.cobertos.includes("cnpj_cpf"));
+
+// Degrau cuja coluna nao existe na planilha e PULADO, nao e erro: e
+// exatamente para isso que a cascata serve.
+const soASegunda = compilarMapa("divida_ativa", {
+  ...base,
+  cnpj_cpf: { cascata: [{ origem: "NAO_EXISTE" }, { origem: "DOC_CONTRIB" }] },
+} as Mapa, cabCasc);
+ok("coluna ausente e pulada",
+  soASegunda.aplicar(["1", "IPTU", "111", "222"]).cnpj_cpf === "222");
+ok("coluna ausente nao vira aviso quando outra resolveu",
+  soASegunda.origensAusentes.length === 0,
+  JSON.stringify(soASegunda.origensAusentes));
+
+// So quando NENHUM degrau resolve e que o campo conta como sem origem.
+const nenhuma = compilarMapa("divida_ativa", {
+  ...base,
+  cnpj_cpf: { cascata: [{ origem: "NAO_EXISTE" }, { origem: "TAMBEM_NAO" }] },
+} as Mapa, cabCasc);
+ok("cascata toda ausente vira origem ausente",
+  nenhuma.origensAusentes.length === 2, JSON.stringify(nenhuma.origensAusentes));
+ok("cascata toda ausente nao entra em cobertos",
+  !nenhuma.cobertos.includes("cnpj_cpf"));
+
+// ZERO E VALOR, nao e ausencia: testar por veracidade faria um principal de
+// R$ 0,00 cair para o degrau seguinte e trocar calado um numero certo por
+// outro. Este e o caso que mais merece teste de toda a cascata.
+const cabVal = ["SEQ", "SIGLA", "VALOR_A", "VALOR_B"];
+const cascValor = compilarMapa("divida_ativa", {
+  ...base,
+  valor: { cascata: [{ origem: "VALOR_A" }, { origem: "VALOR_B" }] },
+} as Mapa, cabVal);
+ok("zero para a cascata", cascValor.aplicar(["1", "IPTU", "0", "999"]).valor === 0);
+ok("vazio cai para o proximo", cascValor.aplicar(["1", "IPTU", "", "999"]).valor === 999);
+
+// Constante como ultimo degrau = valor padrao quando nenhuma coluna tem dado.
+const comPadrao = compilarMapa("divida_ativa", {
+  ...base,
+  cnpj_cpf: { cascata: [{ origem: "CPF_CNPJ" }, { constante: "SEM DOCUMENTO" }] },
+} as Mapa, cabCasc);
+ok("constante final serve de padrao",
+  comPadrao.aplicar(["1", "IPTU", "", ""]).cnpj_cpf === "SEM DOCUMENTO");
+ok("constante final nao atropela a coluna",
+  comPadrao.aplicar(["1", "IPTU", "111", ""]).cnpj_cpf === "111");
+
+// Cada degrau leva o seu transform: e o caso de uma data completa numa
+// coluna e o mes ja separado noutra.
+const cabData = ["SEQ", "SIGLA", "MES", "DATA_VENC"];
+const cascTransform = compilarMapa("divida_ativa", {
+  ...base,
+  mes_venc: { cascata: [{ origem: "MES" }, { origem: "DATA_VENC", transform: "data_mes" }] },
+} as Mapa, cabData);
+ok("transform por degrau: usa o primeiro",
+  cascTransform.aplicar(["1", "IPTU", "7", "15/03/2019"]).mes_venc === 7);
+ok("transform por degrau: extrai do segundo",
+  cascTransform.aplicar(["1", "IPTU", "", "15/03/2019"]).mes_venc === 3);
+
+// Regra simples continua sendo uma cascata de um degrau so — e o que permite
+// o resto do modulo tratar os dois casos pelo mesmo caminho.
+ok("degraus de regra simples", degraus({ origem: "X" }).length === 1);
+ok("degraus de cascata", degraus({ cascata: [{ origem: "A" }, { origem: "B" }] }).length === 2);
+ok("ehCascata distingue", ehCascata({ cascata: [] }) && !ehCascata({ origem: "X" }));
+
+// Validacao
+const cascVazia = validarMapa("divida_ativa", {
+  ...MAPA_PADRAO.divida_ativa, cnpj_cpf: { cascata: [] },
+} as never);
+ok("cascata sem degrau e erro", !cascVazia.ok, JSON.stringify(cascVazia.erros));
+
+const constNoMeio = validarMapa("divida_ativa", {
+  ...MAPA_PADRAO.divida_ativa,
+  cnpj_cpf: { cascata: [{ constante: "X" }, { origem: "DOC" }] },
+} as never);
+ok("constante fora do fim avisa",
+  constNoMeio.ok && constNoMeio.avisos.some((a) => a.includes("nunca")),
+  JSON.stringify(constNoMeio.avisos));
+
+const repetida = validarMapa("divida_ativa", {
+  ...MAPA_PADRAO.divida_ativa,
+  cnpj_cpf: { cascata: [{ origem: "DOC" }, { origem: "doc" }] },
+} as never);
+ok("origem repetida avisa",
+  repetida.avisos.some((a) => a.includes("repete")), JSON.stringify(repetida.avisos));
+
+const cascOk = validarMapa("divida_ativa", {
+  ...MAPA_PADRAO.divida_ativa,
+  cnpj_cpf: { cascata: [{ origem: "CPF_CNPJ" }, { origem: "DOC" }] },
+} as never);
+ok("cascata boa passa", cascOk.ok, JSON.stringify(cascOk.erros));
+
+const cascOrigemVazia = validarMapa("divida_ativa", {
+  ...MAPA_PADRAO.divida_ativa,
+  cnpj_cpf: { cascata: [{ origem: "  " }] },
+} as never);
+ok("degrau com origem vazia e erro", !cascOrigemVazia.ok);
 
 // ---------------------------------------------------------------------
 console.log(falhas === 0 ? "\nTUDO OK" : `\n${falhas} FALHA(S)`);

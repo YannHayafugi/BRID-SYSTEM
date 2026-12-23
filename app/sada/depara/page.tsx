@@ -17,7 +17,8 @@ import { ComoUsar, Dica } from "@/app/components/Ajuda";
 import { ROTULO_TIPO, TIPOS_SADA, TipoSada } from "@/lib/sada/import";
 import {
   AbaEscolhida, AbasModo, camposDoTipo, CampoValor, chaveValor, compilarMapa,
-  ehConstante, Mapa, podeDispensar, RegraMapa, sugerirMapa, Transform, validarMapa,
+  ehCascata, ehConstante, Mapa, podeDispensar, RegraMapa, RegraSimples, sugerirMapa,
+  Transform, validarMapa,
 } from "@/lib/sada/depara";
 // Só os tipos: o `xlsx` fica no bundle do worker, não no desta tela.
 import type { DoPlanilhaWorker, ParaPlanilhaWorker } from "./planilha.worker";
@@ -67,6 +68,13 @@ const DIGITAR = "\u0000digitar";
 /** Origem gravada por POSIÇÃO (mapa padrão antigo), quando não há cabeçalho
  *  para mostrar o nome da coluna. O sufixo é o índice. */
 const POSICAO = "\u0000pos:";
+/**
+ * O campo tem uma CASCATA gravada. A tela ainda não monta cascata — ela é
+ * escrita à mão no mapa — mas precisa mostrá-la e, sobretudo, não apagá-la:
+ * sem esta sentinela o seletor cairia em "não mapeado" ao abrir o mapa, e
+ * salvar trocaria a cascata por nada, sem avisar ninguém.
+ */
+const CASCATA = "\u0000cascata";
 
 /** Transforms oferecidos por tipo de campo. Só aparece onde muda algo. */
 const TRANSFORMS_INT: { valor: Transform | ""; rotulo: string }[] = [
@@ -76,8 +84,25 @@ const TRANSFORMS_INT: { valor: Transform | ""; rotulo: string }[] = [
 ];
 
 /** Como a origem de um campo aparece na listagem — em texto, sem seletor. */
+function descreverSimples(r: RegraSimples) {
+  if (ehConstante(r)) {
+    const v = String(r.constante ?? "");
+    return `valor fixo: ${v === "" ? "(vazio)" : v}`;
+  }
+  return typeof r.origem === "number" ? `coluna ${r.origem + 1}` : String(r.origem);
+}
+
 function descreverRegra(r: RegraMapa | undefined) {
   if (!r) return <span className="detalhe">— não mapeado —</span>;
+  if (ehCascata(r)) {
+    // A seta mostra a ordem de tentativa, que é a informação que importa.
+    return (
+      <>
+        <strong>{r.cascata.map(descreverSimples).join(" → ")}</strong>{" "}
+        <small>(cascata)</small>
+      </>
+    );
+  }
   if (ehConstante(r)) {
     const v = String(r.constante ?? "");
     return <>valor fixo: <strong>{v === "" ? "(vazio)" : v}</strong></>;
@@ -305,7 +330,12 @@ export default function DeParaPage() {
     setMapa((m) => {
       const novo = { ...m };
       const anterior = novo[campo];
-      const transform = anterior && !ehConstante(anterior) ? anterior.transform : undefined;
+      // Herdar o transform só faz sentido vindo de uma regra simples. De uma
+      // cascata não há um transform só, e escolher outra origem no seletor
+      // substitui a cascata inteira — é um clique deliberado, não um acidente.
+      const transform = anterior && !ehCascata(anterior) && !ehConstante(anterior)
+        ? anterior.transform
+        : undefined;
       const comTransform = (origem: string | number): RegraMapa =>
         transform ? { origem, transform } : { origem };
 
@@ -348,7 +378,9 @@ export default function DeParaPage() {
   function definirTransform(campo: string, t: string) {
     setMapa((m) => {
       const r = m[campo];
-      if (!r || ehConstante(r)) return m;
+      // Cascata tem um transform por degrau; o seletor único da tela não sabe
+      // qual deles mudar, então não mexe.
+      if (!r || ehCascata(r) || ehConstante(r)) return m;
       const novo = { ...m };
       novo[campo] = t ? { origem: r.origem, transform: t as Transform } : { origem: r.origem };
       return novo;
@@ -363,6 +395,7 @@ export default function DeParaPage() {
 
   function valorSelect(r: RegraMapa | undefined): string {
     if (!r) return SEM_ORIGEM;
+    if (ehCascata(r)) return CASCATA;
     if (ehConstante(r)) return CONSTANTE;
     if (typeof r.origem === "number") {
       return planilha?.cabecalho[r.origem] ?? `${POSICAO}${r.origem}`;
@@ -381,6 +414,7 @@ export default function DeParaPage() {
    */
   function opcaoExtra(valor: string): { valor: string; rotulo: string } | null {
     if (valor === SEM_ORIGEM || valor === CONSTANTE) return null;
+    if (valor === CASCATA) return { valor, rotulo: "cascata (definida no mapa salvo)" };
     if (valor.startsWith(POSICAO)) {
       const i = Number(valor.slice(POSICAO.length));
       return { valor, rotulo: `coluna ${i + 1} (por posição)` };
@@ -998,7 +1032,8 @@ export default function DeParaPage() {
                               autoFocus
                               placeholder="nome da coluna na planilha"
                               disabled={salvando}
-                              value={regra && !ehConstante(regra) && typeof regra.origem === "string"
+                              value={regra && !ehCascata(regra) && !ehConstante(regra)
+                                && typeof regra.origem === "string"
                                 ? regra.origem
                                 : ""}
                               onChange={(e) => definirOrigem(def.campo, e.target.value)}
@@ -1360,7 +1395,11 @@ export default function DeParaPage() {
                                     </td>
                                     <td>{descreverRegra(r)}</td>
                                     <td>
-                                      {r && !ehConstante(r) && r.transform
+                                      {/* Numa cascata cada degrau tem o seu;
+                                          a coluna mostra o tipo do campo, e a
+                                          cadeia aparece ao lado em
+                                          `descreverRegra`. */}
+                                      {r && !ehCascata(r) && !ehConstante(r) && r.transform
                                         ? r.transform
                                         : <span className="detalhe">{def.tipo}</span>}
                                     </td>
