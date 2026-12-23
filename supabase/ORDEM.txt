@@ -74,6 +74,7 @@ sada-status-planilhas.sql
 sada-depara-principal.sql
 sada-planilhas-enviadas.sql
 sada-planilhas-repetidas.sql
+sada-formulas.sql
 
 # SEMPRE POR ULTIMO
 sempre: zz-permissoes.sql

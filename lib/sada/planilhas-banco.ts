@@ -13,6 +13,7 @@ type Funcao =
   | "sada_planilha_retirar"
   | "sada_planilha_restaurar"
   | "sada_planilha_duplicadas"
+  | "sada_formula_desconto_resumo"
   | "sada_refresh_mvs";
 
 const QUINZE_MINUTOS = 15 * 60 * 1000;

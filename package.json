@@ -19,6 +19,7 @@
     "sada:teste-leitura": "tsx scripts/sada-leitura-teste.ts",
     "sada:teste-depara-painel": "tsx scripts/sada-depara-painel-teste.ts",
     "sada:teste-planilhas": "tsx scripts/sada-planilhas-teste.ts",
+    "sada:teste-formulas": "tsx scripts/sada-formulas-teste.ts",
     "sada:teste-status": "tsx scripts/sada-status-teste.ts",
     "sada:teste-arquivos": "tsx scripts/sada-arquivos-teste.ts",
     "sada:teste-monotonia": "tsx scripts/sada-monotonia-teste.ts",
