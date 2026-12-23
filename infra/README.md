@@ -35,11 +35,22 @@ só os ajustes nossos:
 | `app/.env.example` | as três variáveis próprias do app |
 | `supabase/docker-compose.brid.yml` | portas presas ao localhost e memória do Postgres |
 | `nginx/brid-app.conf`, `nginx/brid-api.conf` | os dois vhosts |
-| `aplicar-esquema.sh` | aplica os 17 SQL na ordem, de dentro do servidor |
+| `app/compose.sh` | o `docker compose` do app com os argumentos certos |
+| `aplicar-esquema.sh` | aplica os SQL na ordem, de dentro do servidor, uma vez cada |
 
-Verificado localmente: `docker compose config` aceita o compose oficial com o
-nosso ajuste, e aceita o compose do app. **Nada foi executado num servidor** —
-o primeiro boot é o teste de verdade, e é esperado ajustar alguma coisa nele.
+**Executado no servidor em 23/12/2026.** O Supabase oficial subiu de
+primeira, com os onze serviços saudáveis; a imagem do app construiu em dois
+minutos e meio. O que o primeiro boot corrigiu do lado de cá está incorporado
+nesta pasta, e vale conhecer porque são os erros que a validação local não
+pega:
+
+- a ordem dos SQL tinha dois arquivos de fora que criavam tabela;
+- as políticas das tabelas `gp_*` existiam e não valiam, porque num banco
+  novo a RLS nasce desligada — e `gp_profiles` não tinha política nenhuma;
+- a sequência de SQL não pode ser reaplicada inteira, então passou a haver
+  registro do que já entrou;
+- a porta 5433 do servidor já era do banco de outro sistema;
+- o `.env` do Supabase define `COMPOSE_FILE`, que vazava para o compose do app.
 
 ---
 
@@ -153,12 +164,26 @@ ficar reiniciando: `docker compose logs --tail 50 <serviço>`.
 
 ```bash
 cd /var/local/apps/BRID-SYSTEM
-bash infra/aplicar-esquema.sh          # mostra os 17 passos, sem executar
+bash infra/aplicar-esquema.sh          # mostra os passos, sem executar
 bash infra/aplicar-esquema.sh --sim    # aplica
 ```
 
-**Não aplique à mão.** A ordem importa e vive em `supabase/ORDEM.txt`. Dois
-arquivos merecem saber que existem:
+**Não aplique à mão.** A ordem importa e vive em `supabase/ORDEM.txt`.
+
+**Cada arquivo roda uma vez.** O que entrou fica anotado na tabela
+`public.brid_migracao` e é pulado na execução seguinte; só os marcados com
+`sempre:` rodam toda vez. Não é capricho: os arquivos de base recriam como
+view o que um arquivo posterior converte em materialized view, e reaplicar a
+sequência inteira quebra no primeiro passo.
+
+Quatro arquivos merecem saber que existem:
+
+- `recriar-schema.sql` — a partida de um banco vazio. É o único que cria
+  `gp_oficios`, `gp_feedbacks`, `gp_solicitacoes_exclusao` e o bucket do
+  Storage. Essas três tabelas foram **reconstruídas a partir do código**: o
+  DDL original nunca esteve no repositório.
+- `gp-rls-ligar.sql` e `gp-profiles-politicas.sql` — sem eles as políticas
+  das tabelas `gp_*` não valem, e ninguém consegue ler o próprio perfil.
 
 - `gp-profiles-superadmin.sql` — duas colunas que o código lê em toda
   requisição e que só existiam no banco antigo, criadas à mão no painel. Sem
@@ -181,14 +206,12 @@ cd /var/local/apps/BRID-SYSTEM/infra/app
 cp .env.example .env && nano .env     # API_URL e ANTHROPIC_API_KEY
 chmod 600 .env
 
-docker compose \
-  --env-file /var/local/apps/supabase/.env \
-  --env-file .env \
-  up -d --build
+bash compose.sh up -d --build
 ```
 
-As chaves do Supabase são lidas do `.env` dele pelo primeiro `--env-file`:
-segredo em um lugar só, sem cópia.
+Use sempre o `compose.sh`, não o `docker compose` direto. Ele lê as chaves do
+`.env` do Supabase (segredo em um lugar só, sem cópia) e passa o `-f` que
+impede a variável `COMPOSE_FILE` de lá de vazar para cá.
 
 O build leva alguns minutos. Confira:
 
@@ -302,7 +325,7 @@ restaure um, uma vez, num banco de teste.
 ```bash
 cd /var/local/apps/BRID-SYSTEM && git pull
 bash infra/aplicar-esquema.sh --sim
-cd infra/app && docker compose --env-file /var/local/apps/supabase/.env --env-file .env up -d --build
+bash infra/app/compose.sh up -d --build
 ```
 
 ---
