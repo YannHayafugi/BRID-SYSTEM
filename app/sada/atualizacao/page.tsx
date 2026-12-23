@@ -121,6 +121,8 @@ export default function AtualizacaoDivida() {
   const [mapasDisponiveis, setMapasDisponiveis] = useState<string[]>([]);
   /** Nome do mapa principal do ente+tipo, para dizer qual é o "padrão". */
   const [mapaPrincipal, setMapaPrincipal] = useState<string | null>(null);
+  /** Publicar sem as linhas iguais a outra em todas as colunas. */
+  const [semRepetidas, setSemRepetidas] = useState(false);
   /** O ente não tem DE/PARA deste tipo: a importação não começa. Nulo
    *  enquanto não se sabe (CNPJ incompleto, consulta em curso). */
   const [semDePara, setSemDePara] = useState<boolean | null>(null);
@@ -374,19 +376,22 @@ export default function AtualizacaoDivida() {
       if (fim.tipo !== "enviado") throw new Error("Resposta inesperada do processador.");
 
       setStatus("Finalizando…");
-      await post("/api/sada/importar/finalizar", {
+      const fechado = await post("/api/sada/importar/finalizar", {
         importacaoId,
         total: fim.total,
         anoInicio: Math.min(...anos),
         anoFim: Math.max(...anos),
+        semRepetidas,
       });
+      const fora = Number(fechado.repetidasRemovidas ?? 0);
 
       setProgresso(100);
       setRelatorio(null);
       analisado.current = null;
       const resultado =
-        `${fim.total.toLocaleString("pt-BR")} linhas atualizadas ` +
-        `(${Math.min(...anos)}–${Math.max(...anos)}).`;
+        `${(fim.total - fora).toLocaleString("pt-BR")} linhas atualizadas ` +
+        `(${Math.min(...anos)}–${Math.max(...anos)}).` +
+        (fora > 0 ? ` ${fora.toLocaleString("pt-BR")} linhas repetidas ficaram de fora.` : "");
       setConcluido(resultado);
       marcar(pos, "concluido", resultado);
       seguir = true;
@@ -450,7 +455,8 @@ export default function AtualizacaoDivida() {
     const url =
       `/api/sada/importar/arquivo?cnpj=${encodeURIComponent(cnpjLimpo)}&tipo=${tipo}` +
       `&arquivo=${encodeURIComponent(arq.name)}` +
-      (mapaNome ? `&mapa=${encodeURIComponent(mapaNome)}` : "");
+      (mapaNome ? `&mapa=${encodeURIComponent(mapaNome)}` : "") +
+      (semRepetidas ? "&semRepetidas=1" : "");
 
     setStatus("Enviando o arquivo ao servidor…");
     const id = await new Promise<number>((ok, falha) => {
@@ -498,9 +504,11 @@ export default function AtualizacaoDivida() {
       if (atual.status === "concluido") {
         setProgresso(100);
         const anos = atual.anos ?? [];
+        const fora = Number(atual.linhas_lidas) - Number(atual.linhas_gravadas);
         setConcluido(
           `${Number(atual.linhas_gravadas).toLocaleString("pt-BR")} linhas atualizadas` +
-          (anos.length ? ` (${anos[0]}–${anos[anos.length - 1]})` : "") + ".",
+          (anos.length ? ` (${anos[0]}–${anos[anos.length - 1]})` : "") + "." +
+          (fora > 0 ? ` ${fora.toLocaleString("pt-BR")} linhas repetidas ficaram de fora.` : ""),
         );
         return;
       }
@@ -816,6 +824,19 @@ export default function AtualizacaoDivida() {
             </ul>
           </div>
         )}
+
+        <label className="sada-opcao">
+          <input type="checkbox" checked={semRepetidas} disabled={rodando}
+            onChange={(e) => setSemRepetidas(e.target.checked)} />
+          <span>
+            Importar sem as linhas repetidas
+            <small>
+              Repetida é a linha igual a outra em <strong>todas</strong> as colunas, no mesmo ano. Fica uma
+              cópia; as demais não entram. Desmarcado, o arquivo entra como veio e a verificação só avisa.
+              Dá para remover depois, em <Link href="/sada/planilhas">Planilhas enviadas</Link>.
+            </small>
+          </span>
+        </label>
 
         <div className="actions">
           <button className="btn" onClick={() => atualizar(false, arquivo ?? undefined, indice)}

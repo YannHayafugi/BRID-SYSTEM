@@ -70,6 +70,7 @@ sada-status-planilhas.sql
 
 # Mapa principal do DE/PARA por ente e tipo de arquivo.
 sada-depara-principal.sql
+sada-planilhas-enviadas.sql
 
 # SEMPRE POR ULTIMO
 sempre: zz-permissoes.sql

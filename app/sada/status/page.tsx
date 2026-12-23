@@ -158,7 +158,9 @@ export default function StatusPlanilhasPage() {
           <h1>Planilhas por cliente</h1>
           <p className="sub">
             Todo cliente manda quatro planilhas. Aqui está, para cada uma: se chegou, quantas
-            linhas vieram completas e o que devolver ao ente para corrigir.
+            linhas vieram completas e o que devolver ao ente para corrigir. Para tirar de uso um arquivo
+            enviado por engano ou remover linhas repetidas, veja{" "}
+            <Link href="/sada/planilhas">Planilhas enviadas</Link>.
           </p>
         </div>
         <Link href="/sada" className="btn secondary">← Dashboard</Link>

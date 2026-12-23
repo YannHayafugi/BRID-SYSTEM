@@ -1259,3 +1259,24 @@ button.link:disabled { opacity: .5; cursor: default; }
 .depara-copia label.apagado { opacity: .55; }
 .depara-divisor { border: 0; border-top: 1px solid var(--borda); margin: 16px 0 12px; }
 .depara-editando { display: block; padding: 9px 0; font-size: 15px; }
+
+/* ---------- Planilhas enviadas ---------- */
+.sada-opcao { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 4px; font-size: 14px; cursor: pointer; }
+.sada-opcao input { margin-top: 3px; }
+.sada-opcao small { display: block; color: var(--cinza); font-size: 12.5px; margin-top: 2px; }
+.enviadas-filtros { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 12px; }
+.enviadas-filtros .field { margin: 0; flex: 1 1 200px; }
+.enviadas-filtros label.marca { display: flex; gap: 6px; align-items: center; font-size: 14px; padding-bottom: 9px; }
+.enviadas { width: 100%; border-collapse: collapse; font-size: 13px; }
+.enviadas th, .enviadas td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--track); vertical-align: top; }
+.enviadas td.num, .enviadas th.num { text-align: right; white-space: nowrap; }
+.enviadas tr.fora td { color: var(--cinza); }
+.enviadas .acoes { display: flex; gap: 6px; flex-wrap: wrap; }
+.enviadas-situacao { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff; white-space: nowrap; }
+.enviadas-situacao.em_uso        { background: #1f7a3d; }
+.enviadas-situacao.retirada      { background: #b23c3c; }
+.enviadas-situacao.substituida   { background: #667085; }
+.enviadas-situacao.em_andamento  { background: #8a5d0c; }
+.enviadas-situacao.nao_concluida { background: #8a5d0c; }
+.enviadas-escolha { display: grid; gap: 8px; margin: 12px 0; }
+.enviadas-escolha label { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }

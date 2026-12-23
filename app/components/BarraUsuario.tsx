@@ -107,6 +107,7 @@ export default function BarraUsuario() {
         [
           { href: "/sada/debenture", rotulo: "Debênture" },
           { href: "/sada/atualizacao", rotulo: "Atualização da dívida" },
+          { href: "/sada/planilhas", rotulo: "Enviadas" },
           { href: "/sada/depara", rotulo: "DE/PARA" },
         ],
       ]

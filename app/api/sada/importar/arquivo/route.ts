@@ -69,6 +69,7 @@ export async function POST(req: NextRequest) {
   const tipo = sp.get("tipo") ?? "";
   const mapaNome = (sp.get("mapa") ?? "").trim() || null;
   const arquivoNome = (sp.get("arquivo") ?? "planilha.xlsx").trim();
+  const semRepetidas = sp.get("semRepetidas") === "1";
 
   if (!cnpj || !TIPOS_SADA.includes(tipo as TipoSada)) {
     return NextResponse.json({ erro: "Informe cnpj e um tipo válido." }, { status: 400 });
@@ -115,6 +116,7 @@ export async function POST(req: NextRequest) {
       tipo,
       mapa_nome: mapaNome,
       arquivo_nome: arquivoNome,
+      sem_repetidas: semRepetidas,
       status: "recebendo",
       criado_por: profile!.id,
     })
@@ -252,6 +254,7 @@ async function processar(id: number) {
       cnpj,
       tipo,
       cfg,
+      semRepetidas: job.sem_repetidas === true,
       cancelado: () => cancelado,
       aoAbrirLote: async (importacaoId, via) => {
         await sb
@@ -304,11 +307,15 @@ async function processar(id: number) {
       .from("sada_importacao_arquivo")
       .update({
         status: "concluido",
-        linhas_lidas: r.linhas,
+        // Lidas do arquivo x publicadas: a diferença são as repetidas retiradas.
+        linhas_lidas: r.linhas + (r.repetidasRemovidas ?? 0),
         linhas_gravadas: r.linhas,
         anos: r.anos,
         relatorio: r.relatorio,
-        mensagem: `${r.linhas.toLocaleString("pt-BR")} linhas publicadas.`,
+        mensagem: `${r.linhas.toLocaleString("pt-BR")} linhas publicadas.` +
+          (r.repetidasRemovidas
+            ? ` ${r.repetidasRemovidas.toLocaleString("pt-BR")} linhas repetidas ficaram de fora.`
+            : ""),
         updated_at: new Date().toISOString(),
       })
       .eq("id", id);
