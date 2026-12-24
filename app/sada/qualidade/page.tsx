@@ -276,8 +276,9 @@ export default function QualidadePage() {
         <section className="card">
           <h2>Duplicidades</h2>
           <p className="sub">
-            Repetição na base vigente. <strong>linha_duplicada</strong> é a mesma linha de
-            negócio mais de uma vez. <strong>sequencia_duplicada</strong> é o mesmo título
+            Repetição na base vigente. <strong>linha_duplicada</strong> é a mesma linha do
+            arquivo mais de uma vez no ano — igual em todas as colunas, e não só nas que
+            aparecem aqui. <strong>sequencia_duplicada</strong> é o mesmo título
             repetido na dívida ativa, onde cada um deveria aparecer uma vez só — em
             lançamentos e recebimentos, várias linhas por título é o normal.
           </p>

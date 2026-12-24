@@ -74,6 +74,9 @@ sada-status-planilhas.sql
 sada-depara-principal.sql
 sada-planilhas-enviadas.sql
 sada-planilhas-repetidas.sql
+# Duplicidades da tela de qualidade pela identidade da linha (linha_hash,
+# criada no arquivo acima), e nao por parte das colunas gravadas.
+sada-duplicidades-por-identidade.sql
 sada-formulas.sql
 
 # SEMPRE POR ULTIMO
